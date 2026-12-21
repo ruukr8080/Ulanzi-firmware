@@ -2,6 +2,31 @@ package org.neuzot.dial;
 
 // Main thread only. A consumed down owns its release, even if policy changes.
 final class KeyRouter {
+    // Track the one key being learned independently of the screen's learning slot.
+    static final class Registration {
+        private int device,code,scan;
+
+        boolean active() { return device>0; }
+
+        void resolve(int id) {
+            if (device!=id) device=code=scan=0;
+        }
+
+        // 1 learns the initial down, -1 consumes followups, 0 passes through.
+        int route(int id,int key,int scancode,boolean down,boolean repeat,boolean learning) {
+            if (active()) {
+                if (device!=id || code!=key || scan!=scancode) return 0;
+                if (!down) resolve(0);
+                return -1;
+            }
+            if (!learning || id<=0 || !down || repeat) return 0;
+            device=id;
+            code=key;
+            scan=scancode;
+            return 1;
+        }
+    }
+
     private final LockedKeys keys;
     private final ControlPolicy policy;
     private final Runnable prompt;

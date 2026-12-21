@@ -12,6 +12,8 @@ import android.view.accessibility.AccessibilityEvent;
 public final class RotationService extends AccessibilityService implements InputManager.InputDeviceListener {
     private static RotationService connected;
     private static Main screen;
+    private static final KeyRouter.Registration registration=new KeyRouter.Registration();
+    private static InputDevice learningDevice;
     private LockedSession session;
     private PowerManager power;
     private InputManager input;
@@ -24,7 +26,8 @@ public final class RotationService extends AccessibilityService implements Input
     static void detach(Main activity) {
         if (screen==activity) {
             screen=null;
-            update();
+            if (connected==null) clearRegistration();
+            else update();
         }
     }
 
@@ -61,7 +64,7 @@ public final class RotationService extends AccessibilityService implements Input
     }
 
     private static void update() {
-        boolean active=current()!=null || (screen!=null && screen.rotationReady());
+        boolean active=registration.active() || current()!=null || (screen!=null && screen.rotationReady());
         if (connected!=null) {
             AccessibilityServiceInfo info=connected.getServiceInfo();
             if (info!=null) {
@@ -89,16 +92,43 @@ public final class RotationService extends AccessibilityService implements Input
         clear();
         if (connected==this) {
             connected=null;
-            update();
+            clearRegistration();
         }
         super.onDestroy();
     }
 
+    static int registrationKey(KeyEvent e,boolean learning) {
+        if (e.getAction()!=KeyEvent.ACTION_DOWN && e.getAction()!=KeyEvent.ACTION_UP) return 0;
+        if (learningDevice!=null && connected!=null && !connected.matches(learningDevice)) {
+            clearRegistration();
+        }
+        int result=registration.route(e.getDeviceId(),e.getKeyCode(),e.getScanCode(),
+            e.getAction()==KeyEvent.ACTION_DOWN,e.getRepeatCount()>0,learning);
+        if (result==1) learningDevice=e.getDevice();
+        if (result==-1 && !registration.active()) clearRegistration();
+        return result;
+    }
+
+    private static void clearRegistration() {
+        registration.resolve(0);
+        learningDevice=null;
+        update();
+    }
+
+    static void resolveRegistration(InputManager manager,int removedId) {
+        if (learningDevice!=null && (learningDevice.getId()==removedId ||
+                Main.resolveId(manager,learningDevice.getDescriptor())!=learningDevice.getId())) {
+            clearRegistration();
+        }
+    }
+
     private void resolveDial() {
+        resolveRegistration(input,0);
         if (session!=null) session.router.resolve(Main.resolveId(input,session.device.getDescriptor()));
     }
 
     public void onInputDeviceRemoved(int id) {
+        resolveRegistration(input,id);
         if (session!=null) session.router.removed(id);
         resolveDial();
     }
@@ -107,6 +137,7 @@ public final class RotationService extends AccessibilityService implements Input
 
     @Override protected boolean onKeyEvent(KeyEvent e) {
         if (connected!=this) return false;
+        if (registrationKey(e,false)==-1) return true;
         if (session==null) return screen!=null && screen.rotationReady() && screen.receiveRotation(e);
         if (e.getAction()!=KeyEvent.ACTION_DOWN && e.getAction()!=KeyEvent.ACTION_UP) return false;
         resolveDial();

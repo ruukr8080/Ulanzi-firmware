@@ -254,6 +254,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     private void resolveDial() {
+        RotationService.resolveRegistration(manager,0);
         String descriptor=registration().getString("descriptor",null);
         int id=resolveId(manager,descriptor);
         InputDevice current=id>0 ? manager.getInputDevice(id) : null;
@@ -373,16 +374,18 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     boolean receiveRotation(KeyEvent e) {
-        if (!Mapping.volumeKey(e.getKeyCode()) || !accepts(e)) return false;
-        if (e.getAction()!=KeyEvent.ACTION_DOWN && e.getAction()!=KeyEvent.ACTION_UP) return false;
-        handleKey(e,"회전 진단 · ");
-        return true;
+        return Mapping.volumeKey(e.getKeyCode()) && registerKey(e,"회전 진단 · ");
+    }
+
+    private boolean registerKey(KeyEvent e,String source) {
+        boolean learningKey=rotationReady() && accepts(e) && !KeyEvent.isModifierKey(e.getKeyCode());
+        int result=RotationService.registrationKey(e,learningKey);
+        if (result==1) handleKey(e,source);
+        return result!=0;
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (!rotationReady() || !accepts(e)) return super.dispatchKeyEvent(e);
-        handleKey(e,"");
-        return true;
+        return registerKey(e,"") || super.dispatchKeyEvent(e);
     }
 
     static int modifiers(KeyEvent e) {
@@ -473,7 +476,10 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         worker.shutdownNow();
         super.onDestroy();
     }
-    public void onInputDeviceRemoved(int id) {resolveDial();}
+    public void onInputDeviceRemoved(int id) {
+        RotationService.resolveRegistration(manager,id);
+        resolveDial();
+    }
     public void onInputDeviceChanged(int id) {resolveDial();}
     public void onInputDeviceAdded(int id) {resolveDial();}
 }

@@ -42,7 +42,22 @@ final class RouterProbe {
     private int phoneVolumeKey() { return router.route(1,24,115,0,true,false); }
     private int unregisteredKey() { return router.route(7,25,114,0,true,false); }
 
+    private void registration() {
+        KeyRouter.Registration held=new KeyRouter.Registration();
+        assert held.route(7,24,115,true,false,false)==0;
+        assert held.route(7,24,115,true,true,true)==0;
+        assert held.route(7,24,115,false,false,true)==0;
+        assert held.route(7,24,115,true,false,true)==1;
+        assert held.active();
+        assert held.route(7,24,115,true,true,false)==-1;
+        assert held.route(1,24,115,false,false,false)==0;
+        assert held.route(7,24,115,false,false,false)==-1;
+        assert !held.active();
+        assert held.route(7,24,115,false,false,false)==0;
+    }
+
     private void check() {
+        registration();
         assert phoneVolumeKey()==0;
         assert unregisteredKey()==0;
         assert sendsAcrossFold()==1;
