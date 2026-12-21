@@ -79,7 +79,7 @@ fn sysfs_discovery_only_returns_identified_dials() -> Result<()> {
 }
 
 use super::codec::{frames, Codec};
-use crate::model::{Action, Input, Media, Mouse, Profile};
+use crate::model::{Action, Input, Media, Modifier, Mouse, MouseTarget, Profile};
 use evdev::{
     InputEvent, KeyCode as K, KeyEvent, RelativeAxisCode as R, RelativeAxisEvent,
     SynchronizationCode, SynchronizationEvent,
@@ -325,6 +325,109 @@ fn virtual_output_chords_release_in_reverse_order_in_a_separate_report() -> Resu
     );
     assert_eq!(frames(&Action::Wheel(-1))?, [vec![rel(R::REL_WHEEL, -1)]]);
     assert!(frames(&Action::Launch("/bin/false".into())).is_err());
+    Ok(())
+}
+
+#[test]
+fn side_buttons_are_available_without_physical_support_and_match_raw_signals() -> Result<()> {
+    let buttons = mouse_keys();
+    for (button, code) in [
+        (Mouse::Side1, K::BTN_SIDE),
+        (Mouse::Side2, K::BTN_EXTRA),
+        (Mouse::Side3, K::BTN_FORWARD),
+        (Mouse::Side4, K::BTN_BACK),
+    ] {
+        let action = Action::Click(button);
+        let events = [key(code, 1), key(code, 0)];
+        assert!(buttons.contains(code));
+        assert!(events.iter().all(for_pointer));
+        assert_eq!(frames(&action)?, events.map(|event| vec![event]));
+        let mut profile = Profile::default();
+        assert_eq!(decode(&profile, &events)?, events.map(Event::Pass));
+        profile.signals.insert("tap".into(), action.clone());
+        assert_eq!(
+            mapped(decode(&profile, &events)?),
+            [Input::Down("tap".into()), Input::Up("tap".into())]
+        );
+        profile.signals.insert("b1".into(), action.clone());
+        assert_eq!(mapped(decode(&profile, &events)?), [Input::Raw(action)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn modified_pointer_brackets_all_reports_on_one_mouse_node() -> Result<()> {
+    let keys = mouse_keys();
+    for key in [
+        K::KEY_LEFTCTRL,
+        K::KEY_LEFTALT,
+        K::KEY_LEFTSHIFT,
+        K::KEY_LEFTMETA,
+    ] {
+        assert!(keys.contains(key));
+    }
+    assert!(!keys.contains(K::KEY_C));
+    for (target, pointer) in [
+        (MouseTarget::WheelUp, vec![rel(R::REL_WHEEL, 1)]),
+        (MouseTarget::WheelDown, vec![rel(R::REL_WHEEL, -1)]),
+        (
+            MouseTarget::Click(Mouse::Left),
+            vec![key(K::BTN_LEFT, 1), key(K::BTN_LEFT, 0)],
+        ),
+        (
+            MouseTarget::Click(Mouse::Right),
+            vec![key(K::BTN_RIGHT, 1), key(K::BTN_RIGHT, 0)],
+        ),
+        (
+            MouseTarget::Click(Mouse::Side4),
+            vec![key(K::BTN_BACK, 1), key(K::BTN_BACK, 0)],
+        ),
+    ] {
+        let action = target.action(vec![Modifier::Ctrl, Modifier::Shift]);
+        let mut sent = vec![];
+        emit_action(&action, |node, report| {
+            assert_eq!(node, OutputNode::Mouse);
+            sent.push(report.to_vec());
+            Ok(())
+        })?;
+        let mut expected = vec![vec![key(K::KEY_LEFTCTRL, 1), key(K::KEY_LEFTSHIFT, 1)]];
+        expected.extend(pointer.into_iter().map(|event| vec![event]));
+        expected.push(vec![key(K::KEY_LEFTSHIFT, 0), key(K::KEY_LEFTCTRL, 0)]);
+        assert_eq!(sent, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn modified_mouse_requires_valid_modifiers_and_cannot_be_a_physical_route() {
+    let target = MouseTarget::WheelUp;
+    for modifiers in [vec![], vec![Modifier::Ctrl, Modifier::Ctrl]] {
+        let action = Action::ModifiedMouse { modifiers, target };
+        assert!(emit_action(&action, |_, _| panic!("invalid chord emitted")).is_err());
+    }
+    let mut profile = Profile::default();
+    profile
+        .signals
+        .insert("b1".into(), target.action(vec![Modifier::Ctrl]));
+    assert!(Codec::new(&profile).is_err());
+}
+
+#[test]
+fn plain_actions_keep_their_original_output_nodes() -> Result<()> {
+    for (action, expected) in [
+        (Action::Click(Mouse::Side1), OutputNode::Mouse),
+        (Action::Wheel(-1), OutputNode::Mouse),
+        (Action::Shortcut("Ctrl+C".into()), OutputNode::Keyboard),
+        (Action::Media(Media::Mute), OutputNode::Keyboard),
+    ] {
+        let mut sent = vec![];
+        emit_action(&action, |node, report| {
+            assert_eq!(node, expected);
+            sent.push(report.to_vec());
+            Ok(())
+        })?;
+        assert_eq!(sent, frames(&action)?);
+    }
     Ok(())
 }
 

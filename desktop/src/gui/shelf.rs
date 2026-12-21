@@ -3,7 +3,7 @@ use crate::model::*;
 use eframe::egui::*;
 
 pub fn choices(group: usize, p: &Profile) -> Vec<Pick> {
-    use Action::{Click as C, Media as M, Wheel as W, Workspace as WS};
+    use Action::{Media as M, Wheel as W, Workspace as WS};
     let shortcut = |key: &str| Action::Shortcut(key.into());
     let mut list: Vec<Pick> = match group {
         0 => vec![
@@ -35,13 +35,10 @@ pub fn choices(group: usize, p: &Profile) -> Vec<Pick> {
         .into_iter()
         .map(shortcut)
         .collect(),
-        2 => vec![
-            W(1),
-            W(-1),
-            C(Mouse::Middle),
-            C(Mouse::Left),
-            C(Mouse::Right),
-        ],
+        2 => MouseTarget::ALL
+            .into_iter()
+            .map(|target| target.action(vec![]))
+            .collect(),
         3 => [
             Media::Up,
             Media::Down,
@@ -163,14 +160,14 @@ fn heading(ui: &mut Ui, r: Rect, e: &mut Editor) {
         glyph(&v),
     );
     let title = label(&e.draft, layer, &key);
-    text(
-        ui,
-        area(assigned, 40., 0., w - 163., 49.),
-        &title,
-        14.,
-        true,
-        c.ink,
-    );
+    let title_rect = area(assigned, 40., 0., w - 163., 49.);
+    text(ui, title_rect, &title, 14., true, c.ink);
+    ui.interact(
+        title_rect,
+        ui.make_persistent_id("지정한 동작"),
+        Sense::hover(),
+    )
+    .on_hover_text(title);
     let mut kinds = vec!["직접 지정", "입력 무시", "신호 그대로"];
     if layer != 0 {
         kinds.push("기본값 상속");
@@ -378,7 +375,11 @@ pub fn shelf(ui: &mut Ui, r: Rect, e: &mut Editor, group: &mut usize) -> bool {
         *group = i;
     }
     let area_list = area(r, 0., 211., w, r.height() - 306.);
-    let row_height = ((area_list.height() + 6.) / 4.).clamp(51., 72.);
+    let row_height = if *group == 2 {
+        ((area_list.height() + 6.) / 5.).clamp(40., 72.)
+    } else {
+        ((area_list.height() + 6.) / 4.).clamp(51., 72.)
+    };
     let mut child = ui.new_child(UiBuilder::new().id_salt("actions").max_rect(area_list));
     ScrollArea::vertical()
         .id_salt(*group)
@@ -391,13 +392,16 @@ pub fn shelf(ui: &mut Ui, r: Rect, e: &mut Editor, group: &mut usize) -> bool {
                 Sense::hover(),
             );
             for (i, pick) in options.into_iter().enumerate() {
+                // Give middle click its own row so wheel directions and side buttons stay paired.
+                let wide = *group == 2 && i == 2;
+                let i = if *group == 2 && i > 2 { i + 1 } else { i };
                 tile(
                     ui,
                     area(
                         bounds,
                         (i % 2) as f32 * (half + 7.),
                         (i / 2) as f32 * row_height,
-                        half,
+                        if wide { width } else { half },
                         row_height - 6.,
                     ),
                     e,

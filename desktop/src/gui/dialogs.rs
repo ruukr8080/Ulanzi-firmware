@@ -3,7 +3,7 @@ use canvas::{label, names};
 
 pub(super) enum Pane {
     Settings(Box<Settings>),
-    Shortcut([bool; 4], String),
+    Shortcut(ShortcutDraft),
     Studio(Import, String),
     Review,
     Trial(Box<Trial>),
@@ -32,7 +32,16 @@ impl Pane {
         }))
     }
     pub fn shortcut() -> Self {
-        Self::Shortcut([true, false, true, false], "P".into())
+        Self::Shortcut(ShortcutDraft::default())
+    }
+    #[cfg(feature = "gui-check")]
+    pub fn mouse_shortcut() -> Self {
+        Self::Shortcut(ShortcutDraft {
+            mouse: true,
+            target: MouseTarget::WheelUp,
+            mouse_mods: [true, false, false, false],
+            ..Default::default()
+        })
     }
     fn title(&self) -> &'static str {
         match self {
@@ -71,6 +80,10 @@ impl Workbench {
                     _ => 820.,
                 };
                 ui.set_width((screen.width() - 66.).clamp(260., max_width));
+                if matches!(pane, Pane::Shortcut(_)) {
+                    // The modal remembers the previous tab's height. Let the mouse rows grow.
+                    ui.set_max_height(screen.height() - 70.);
+                }
                 ui.spacing_mut().item_spacing = vec2(8., 10.);
                 ui.spacing_mut().interact_size.y = 31.;
                 let mut close = false;
@@ -86,7 +99,7 @@ impl Workbench {
                         close |= match pane {
                             Pane::Settings(s) => s.show(ui, &mut self.editor, &self.status),
                             Pane::Studio(data, err) => studio(ui, data, err, &mut self.editor),
-                            Pane::Shortcut(mods, key) => shortcut(ui, mods, key, &mut self.editor),
+                            Pane::Shortcut(draft) => draft.show(ui, &mut self.editor),
                             Pane::Review => review(ui, &self.saved, &self.editor.draft),
                             Pane::Trial(t) => {
                                 t.show(ui);
@@ -110,27 +123,135 @@ impl Workbench {
     }
 }
 
+const PRIMARY_WIDTH: f32 = 136.;
+
 fn primary(ui: &mut Ui, title: &str) -> bool {
     ui.add(
         Button::new(RichText::new(title).color(C::WHITE))
             .fill(colors(ui).hot)
-            .min_size(vec2(136., 35.)),
+            .min_size(vec2(PRIMARY_WIDTH, 35.)),
     )
     .clicked()
 }
 
-fn shortcut(ui: &mut Ui, mods: &mut [bool; 4], key: &mut String, e: &mut Editor) -> bool {
-    ui.label(format!(
-        "{} · {}",
-        e.draft.layers[e.draft.active].name,
-        input_label(&e.selected.key)
-    ));
-    let modifiers = ["Ctrl", "Alt", "Shift", "Super"];
-    ui.horizontal_wrapped(|ui| {
-        for (v, s) in mods.iter_mut().zip(modifiers) {
-            ui.toggle_value(v, s);
+pub(super) struct ShortcutDraft {
+    mouse: bool,
+    key: String,
+    key_mods: [bool; 4],
+    target: MouseTarget,
+    mouse_mods: [bool; 4],
+}
+
+impl Default for ShortcutDraft {
+    fn default() -> Self {
+        Self {
+            mouse: false,
+            key: "P".into(),
+            key_mods: [true, false, true, false],
+            target: MouseTarget::Click(Mouse::Left),
+            mouse_mods: [false; 4],
+        }
+    }
+}
+
+impl ShortcutDraft {
+    fn show(&mut self, ui: &mut Ui, e: &mut Editor) -> bool {
+        let compact = ui.ctx().content_rect().height() < 520.;
+        if compact {
+            ui.spacing_mut().item_spacing.y = 5.;
+        }
+        ui.label(format!(
+            "{} · {}",
+            e.draft.layers[e.draft.active].name,
+            input_label(&e.selected.key)
+        ));
+        shortcut_row(ui, &mut self.mouse, &[false, true], |mouse| {
+            if mouse {
+                "마우스"
+            } else {
+                "키보드"
+            }
+        });
+        let mods = if self.mouse {
+            &mut self.mouse_mods
+        } else {
+            &mut self.key_mods
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label("보조 키");
+            for (value, modifier) in mods.iter_mut().zip(Modifier::ALL) {
+                ui.toggle_value(value, modifier.label());
+            }
+        });
+        let modifiers = Modifier::ALL
+            .into_iter()
+            .zip(*mods)
+            .filter_map(|(modifier, on)| on.then_some(modifier));
+        let action = if self.mouse {
+            let (clicks, rest) = MouseTarget::ALL.split_at(3);
+            let (wheel, sides) = rest.split_at(2);
+            shortcut_row(ui, &mut self.target, clicks, MouseTarget::label);
+            shortcut_row(ui, &mut self.target, wheel, MouseTarget::label);
+            for row in sides.chunks(if ui.available_width() < 400. { 2 } else { 4 }) {
+                shortcut_row(ui, &mut self.target, row, MouseTarget::label);
+            }
+            self.target.action(modifiers.collect())
+        } else {
+            keyboard_key(ui, &mut self.key);
+            let mut chord: Vec<&str> = modifiers.map(Modifier::label).collect();
+            chord.push(&self.key);
+            Action::Shortcut(chord.join("+"))
+        };
+        let apply = if compact {
+            ui.horizontal(|ui| {
+                let width = ui.available_width() - ui.spacing().item_spacing.x - PRIMARY_WIDTH;
+                ui.add_sized(
+                    [width, 35.],
+                    Label::new(RichText::new(action.label()).strong()).wrap(),
+                );
+                primary(ui, "이 조합 지정")
+            })
+            .inner
+        } else {
+            ui.separator();
+            ui.heading(action.label());
+            primary(ui, "이 조합 지정")
+        };
+        if apply {
+            e.assign(
+                e.draft.active,
+                &e.selected.key.clone(),
+                Pick::Direct(action),
+            );
+            return true;
+        }
+        false
+    }
+}
+
+fn shortcut_row<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    selected: &mut T,
+    choices: &[T],
+    label: impl Fn(T) -> &'static str,
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let width = (ui.available_width() + gap) / choices.len() as f32 - gap;
+    ui.horizontal(|ui| {
+        for &value in choices {
+            let active = value == *selected;
+            let mut button = Button::new(label(value)).selected(active);
+            if active {
+                button = button.stroke(Stroke::new(1., colors(ui).accent));
+            }
+            if ui.add_sized([width, 32.], button).clicked() {
+                *selected = value;
+            }
         }
     });
+}
+
+fn keyboard_key(ui: &mut Ui, key: &mut String) {
     ComboBox::from_label("일반 키")
         .selected_text(&*key)
         .show_ui(ui, |ui| {
@@ -146,23 +267,6 @@ fn shortcut(ui: &mut Ui, mods: &mut [bool; 4], key: &mut String, e: &mut Editor)
                 ui.selectable_value(key, k.clone(), k);
             }
         });
-    let chord = modifiers
-        .into_iter()
-        .zip(mods)
-        .filter_map(|(s, b)| if *b { Some(s) } else { None })
-        .chain([key.as_str()])
-        .collect::<Vec<_>>()
-        .join("+");
-    ui.heading(&chord);
-    if primary(ui, "이 조합 지정") {
-        e.assign(
-            e.draft.active,
-            &e.selected.key.clone(),
-            Pick::Direct(Action::Shortcut(chord)),
-        );
-        return true;
-    }
-    false
 }
 
 pub(super) struct Settings {

@@ -1,6 +1,6 @@
 use super::service::{manage, unit_text, MARKER};
 use super::*;
-use crate::model::Input;
+use crate::model::{Input, Modifier, Mouse, MouseTarget};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 
@@ -195,6 +195,7 @@ fn revocation_blocks_every_kind_of_output() {
     let mut sim = Sim::default();
     for action in [
         Action::Wheel(1),
+        MouseTarget::WheelUp.action(vec![Modifier::Ctrl]),
         Action::Window(Window::Maximize),
         Action::Launch("/no/such/file".into()),
     ] {
@@ -203,6 +204,32 @@ fn revocation_blocks_every_kind_of_output() {
         assert!(note.is_none());
     }
     assert!(sim.output.is_empty());
+}
+
+#[test]
+fn dial_and_button_deliver_mouse_shortcuts_in_order_on_the_active_layer() {
+    let mut profile = Profile::default();
+    let zoom_in = MouseTarget::WheelUp.action(vec![Modifier::Ctrl]);
+    let side = Action::Click(Mouse::Side4);
+    profile.layers[1]
+        .bindings
+        .insert("cw".into(), zoom_in.clone());
+    profile.layers[1].bindings.insert("b1".into(), side.clone());
+    let mut engine = Engine::new(profile);
+    let mut sim = Sim {
+        batch: vec![
+            (0, Input::Turn(1)),
+            (1, Input::Down("b1".into())),
+            (2, Input::Up("b1".into())),
+            (3, Input::Turn(1)),
+        ],
+        ..Default::default()
+    };
+    with_session("firefox", |session| {
+        let note = pump(&mut sim, &mut engine, 4, session, true, &mut true).unwrap();
+        assert_eq!(note, None);
+    });
+    assert_eq!(sim.output, [zoom_in.clone(), side, zoom_in]);
 }
 
 #[test]

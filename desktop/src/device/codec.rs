@@ -1,5 +1,7 @@
 use super::Event::{self, Mapped, Pass};
-use crate::model::{shortcut_codes, Action, Input, Media, Mouse, Profile};
+use crate::model::{
+    shortcut_codes, Action, Input, Media, Modifier as ShortcutModifier, Mouse, MouseTarget, Profile,
+};
 use anyhow::{bail, ensure, Result};
 use evdev::{
     EventSummary, InputEvent, KeyCode as K, KeyEvent, RelativeAxisCode as R, RelativeAxisEvent,
@@ -22,14 +24,33 @@ enum Signal {
     Wheel(i8),
 }
 
+fn mouse_code(button: Mouse) -> K {
+    match button {
+        Mouse::Left => K::BTN_LEFT,
+        Mouse::Right => K::BTN_RIGHT,
+        Mouse::Middle => K::BTN_MIDDLE,
+        Mouse::Side1 => K::BTN_SIDE,
+        Mouse::Side2 => K::BTN_EXTRA,
+        Mouse::Side3 => K::BTN_FORWARD,
+        Mouse::Side4 => K::BTN_BACK,
+    }
+}
+
+pub(super) fn mouse_keys() -> evdev::AttributeSet<K> {
+    MouseTarget::ALL
+        .into_iter()
+        .filter_map(|target| match target {
+            MouseTarget::Click(button) => Some(mouse_code(button)),
+            MouseTarget::WheelUp | MouseTarget::WheelDown => None,
+        })
+        .chain(ShortcutModifier::ALL.map(|m| K(m.code())))
+        .collect()
+}
+
 fn signal(action: &Action) -> Result<Signal> {
     let keys = match action {
         Action::Shortcut(chord) => shortcut_codes(chord)?.into_iter().map(K).collect(),
-        Action::Click(button) => vec![match button {
-            Mouse::Left => K::BTN_LEFT,
-            Mouse::Right => K::BTN_RIGHT,
-            Mouse::Middle => K::BTN_MIDDLE,
-        }],
+        Action::Click(button) => vec![mouse_code(*button)],
         Action::Media(m) => vec![MEDIA.iter().find(|(a, _)| a == m).unwrap().1],
         Action::Wheel(dir @ (-1 | 1)) => return Ok(Signal::Wheel(*dir)),
         _ => bail!("가상 입력으로 지원하지 않는 동작"),
@@ -37,16 +58,27 @@ fn signal(action: &Action) -> Result<Signal> {
     Ok(Signal::Keys(keys))
 }
 
+fn key_reports(keys: &[K]) -> [Vec<InputEvent>; 2] {
+    [
+        keys.iter().map(|k| *KeyEvent::new(*k, 1)).collect(),
+        keys.iter().rev().map(|k| *KeyEvent::new(*k, 0)).collect(),
+    ]
+}
+
 pub(super) fn frames(action: &Action) -> Result<Vec<Vec<InputEvent>>> {
+    // Modified mouse actions are output-only, never physical signal routes.
+    if let Action::ModifiedMouse { modifiers, target } = action {
+        ShortcutModifier::validate_mouse_chord(modifiers)?;
+        let keys: Vec<_> = modifiers.iter().map(|m| K(m.code())).collect();
+        let [down, up] = key_reports(&keys);
+        let mut reports = vec![down];
+        reports.extend(frames(&target.action(vec![]))?);
+        reports.push(up);
+        return Ok(reports);
+    }
     Ok(match signal(action)? {
         Signal::Wheel(dir) => vec![vec![*RelativeAxisEvent::new(R::REL_WHEEL, dir.into())]],
-        Signal::Keys(keys) => vec![
-            keys.iter().map(|k| *KeyEvent::new(*k, 1)).collect(),
-            keys.into_iter()
-                .rev()
-                .map(|k| *KeyEvent::new(k, 0))
-                .collect(),
-        ],
+        Signal::Keys(keys) => key_reports(&keys).into(),
     })
 }
 

@@ -69,3 +69,63 @@ fn modifier_order_does_not_distinguish_physical_signals() {
     assert!(!chord.same_signal(&Action::Shortcut("Shift+Ctrl+Q".into())));
     assert!(!Action::Wheel(1).same_signal(&Action::Wheel(-1)));
 }
+
+#[test]
+fn side_buttons_and_modified_scroll_round_trip_through_the_profile() {
+    let mut json = serde_json::to_value(Profile::default()).unwrap();
+    let b = &mut json["layers"][0]["bindings"];
+    for n in 1..=4 {
+        b[format!("b{n}")] = serde_json::json!({"Click": format!("Side{n}")});
+    }
+    b["cw"] =
+        serde_json::json!({"ModifiedMouse":{"modifiers":["Ctrl","Shift"],"target":"WheelUp"}});
+    b["ccw"] =
+        serde_json::json!({"ModifiedMouse":{"modifiers":["Alt"],"target":{"Click":"Side4"}}});
+    let p: Profile = serde_json::from_value(json.clone()).unwrap();
+    p.validate().unwrap();
+    assert_eq!(serde_json::to_value(&p).unwrap(), json);
+    assert_eq!(p.resolve(1, "cw").label(), "Ctrl+Shift+휠 위");
+    assert_eq!(p.resolve(1, "ccw").label(), "Alt+사이드 버튼 4");
+    for n in 1..=4 {
+        assert_eq!(
+            p.resolve(0, &format!("b{n}")).label(),
+            format!("사이드 버튼 {n}")
+        );
+    }
+}
+
+#[test]
+fn bare_mouse_gestures_keep_their_legacy_action_and_modified_ones_are_output_only() {
+    for (target, plain) in [
+        (MouseTarget::WheelUp, Action::Wheel(1)),
+        (MouseTarget::WheelDown, Action::Wheel(-1)),
+        (MouseTarget::Click(Mouse::Left), Action::Click(Mouse::Left)),
+        (
+            MouseTarget::Click(Mouse::Right),
+            Action::Click(Mouse::Right),
+        ),
+        (
+            MouseTarget::Click(Mouse::Middle),
+            Action::Click(Mouse::Middle),
+        ),
+    ] {
+        assert_eq!(target.action(vec![]), plain);
+    }
+    let mut p = Profile::default();
+    let chord = MouseTarget::Click(Mouse::Side3).action(Modifier::ALL.to_vec());
+    p.layers[0].bindings.insert("b2".into(), chord.clone());
+    p.validate().unwrap();
+    p.signals.insert("b2".into(), chord);
+    assert!(p.validate().is_err());
+}
+
+#[test]
+fn empty_and_repeated_mouse_modifiers_are_invalid() {
+    for modifiers in [vec![], vec![Modifier::Ctrl, Modifier::Alt, Modifier::Ctrl]] {
+        let invalid = Action::ModifiedMouse {
+            modifiers,
+            target: MouseTarget::WheelUp,
+        };
+        assert!(invalid.validate(1).is_err());
+    }
+}

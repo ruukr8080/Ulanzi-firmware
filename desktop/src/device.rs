@@ -5,7 +5,7 @@ mod tests;
 
 use crate::model::{Action, Input, Profile};
 use anyhow::{bail, ensure, Context, Result};
-use codec::{frames, Codec};
+use codec::{frames, mouse_keys, Codec};
 use evdev::{
     raw_stream::RawDevice, uinput::VirtualDevice, AttributeSet, BusType, EventSummary, EventType,
     InputEvent, InputId, KeyCode as K, RelativeAxisCode as R, SynchronizationCode as Syn,
@@ -190,15 +190,17 @@ impl Capture {
     }
 
     pub fn forward(&mut self, event: InputEvent) -> Result<()> {
-        connected(&mut self.0, |s| s.output.send(&[event]))
+        let node = if for_pointer(&event) {
+            OutputNode::Mouse
+        } else {
+            OutputNode::Keyboard
+        };
+        connected(&mut self.0, |s| s.output.send(node, &[event]))
     }
 
     pub fn emit(&mut self, action: &Action) -> Result<()> {
         connected(&mut self.0, |s| {
-            for report in frames(action)? {
-                s.output.send(&report)?;
-            }
-            Ok(())
+            emit_action(action, |node, report| s.output.send(node, report))
         })
     }
 }
@@ -309,20 +311,42 @@ fn for_pointer(event: &InputEvent) -> bool {
         || (K::BTN_LEFT..=K::BTN_TASK).contains(&K(event.code()))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutputNode {
+    Keyboard,
+    Mouse,
+}
+
+fn emit_action(
+    action: &Action,
+    mut send: impl FnMut(OutputNode, &[InputEvent]) -> Result<()>,
+) -> Result<()> {
+    // libinput can drain both keyboard reports before reading the pointer
+    // node. Keep the whole chord (including modifiers) on one evdev queue.
+    let node = match action {
+        Action::Click(_) | Action::Wheel(_) | Action::ModifiedMouse { .. } => OutputNode::Mouse,
+        _ => OutputNode::Keyboard,
+    };
+    for report in frames(action)? {
+        send(node, &report)?;
+    }
+    Ok(())
+}
+
 struct Output {
     keyboard: VirtualDevice,
     mouse: VirtualDevice,
 }
 impl Output {
     fn new(sources: &[RawDevice; 2]) -> io::Result<Self> {
-        // Separate uinput nodes let libinput classify each device correctly.
+        // Only the four chord modifiers are also advertised on the mouse.
         let mut keys = AttributeSet::from_iter((1..=K::KEY_F24.0).map(K));
-        let mut buttons = AttributeSet::from_iter([K::BTN_LEFT, K::BTN_MIDDLE, K::BTN_RIGHT]);
+        let mut mouse_keys = mouse_keys();
         let mut axes = AttributeSet::from_iter([R::REL_X, R::REL_Y, R::REL_WHEEL, R::REL_HWHEEL]);
         for source in sources {
             for k in source.supported_keys().into_iter().flatten() {
                 if (K::BTN_LEFT..=K::BTN_TASK).contains(&k) {
-                    buttons.insert(k);
+                    mouse_keys.insert(k);
                 } else {
                     keys.insert(k);
                 }
@@ -341,17 +365,16 @@ impl Output {
         let mouse = VirtualDevice::builder()?
             .name("Neuzot Dial Mouse")
             .input_id(InputId::new(BusType::BUS_VIRTUAL, 0, 2, 1))
-            .with_keys(&buttons)?
+            .with_keys(&mouse_keys)?
             .with_relative_axes(&axes)?
             .build()?;
         Ok(Self { keyboard, mouse })
     }
 
-    fn send(&mut self, report: &[InputEvent]) -> Result<()> {
-        let out = if for_pointer(&report[0]) {
-            &mut self.mouse
-        } else {
-            &mut self.keyboard
+    fn send(&mut self, node: OutputNode, report: &[InputEvent]) -> Result<()> {
+        let out = match node {
+            OutputNode::Mouse => &mut self.mouse,
+            OutputNode::Keyboard => &mut self.keyboard,
         };
         out.emit(report).context("가상 입력 출력에 실패했습니다")
     }

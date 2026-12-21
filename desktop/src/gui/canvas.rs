@@ -15,6 +15,11 @@ pub fn glyph(a: &Action) -> &'static str {
         Action::Wheel(1) => "wheelup",
         Action::Wheel(_) => "wheeldown",
         Action::Click(_) => "mouse",
+        Action::ModifiedMouse { target, .. } => match target {
+            MouseTarget::WheelUp => "wheelup",
+            MouseTarget::WheelDown => "wheeldown",
+            MouseTarget::Click(_) => "mouse",
+        },
         Action::Shortcut(s) if s == "Ctrl+C" => "copy",
         Action::Shortcut(s) if s == "Ctrl+V" => "paste",
         Action::Layer(_) | Action::TogglePin => "layers",

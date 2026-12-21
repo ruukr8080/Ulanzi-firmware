@@ -13,7 +13,103 @@ pub enum Mouse {
     Left,
     Middle,
     Right,
+    Side1,
+    Side2,
+    Side3,
+    Side4,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MouseTarget {
+    Click(Mouse),
+    WheelUp,
+    WheelDown,
+}
+
+impl MouseTarget {
+    pub const ALL: [Self; 9] = [
+        Self::Click(Mouse::Left),
+        Self::Click(Mouse::Right),
+        Self::Click(Mouse::Middle),
+        Self::WheelUp,
+        Self::WheelDown,
+        Self::Click(Mouse::Side1),
+        Self::Click(Mouse::Side2),
+        Self::Click(Mouse::Side3),
+        Self::Click(Mouse::Side4),
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Click(Mouse::Left) => "왼쪽 클릭",
+            Self::Click(Mouse::Middle) => "가운데 클릭",
+            Self::Click(Mouse::Right) => "오른쪽 클릭",
+            Self::Click(Mouse::Side1) => "사이드 버튼 1",
+            Self::Click(Mouse::Side2) => "사이드 버튼 2",
+            Self::Click(Mouse::Side3) => "사이드 버튼 3",
+            Self::Click(Mouse::Side4) => "사이드 버튼 4",
+            Self::WheelUp => "휠 위",
+            Self::WheelDown => "휠 아래",
+        }
+    }
+
+    /// Bare mouse actions share the existing profile format and signal identity.
+    pub fn action(self, modifiers: Vec<Modifier>) -> Action {
+        if !modifiers.is_empty() {
+            return Action::ModifiedMouse {
+                modifiers,
+                target: self,
+            };
+        }
+        match self {
+            Self::Click(button) => Action::Click(button),
+            Self::WheelUp => Action::Wheel(1),
+            Self::WheelDown => Action::Wheel(-1),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Modifier {
+    Ctrl,
+    Alt,
+    Shift,
+    Super,
+}
+
+impl Modifier {
+    pub const ALL: [Self; 4] = [Self::Ctrl, Self::Alt, Self::Shift, Self::Super];
+
+    pub(crate) fn validate_mouse_chord(modifiers: &[Self]) -> Result<()> {
+        ensure!(
+            (1..=Self::ALL.len()).contains(&modifiers.len()),
+            "마우스 보조 키 개수 오류"
+        );
+        for (i, key) in modifiers.iter().enumerate() {
+            ensure!(!modifiers[..i].contains(key), "중복된 보조 키");
+        }
+        Ok(())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ctrl => "Ctrl",
+            Self::Alt => "Alt",
+            Self::Shift => "Shift",
+            Self::Super => "Super",
+        }
+    }
+
+    pub fn code(self) -> u16 {
+        match self {
+            Self::Ctrl => 29,
+            Self::Alt => 56,
+            Self::Shift => 42,
+            Self::Super => 125,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Media {
     Up,
@@ -36,6 +132,10 @@ pub enum Action {
     Shortcut(String),
     Wheel(i8),
     Click(Mouse),
+    ModifiedMouse {
+        modifiers: Vec<Modifier>,
+        target: MouseTarget,
+    },
     Media(Media),
     Layer(usize),
     TogglePin,
@@ -285,6 +385,7 @@ impl Action {
             Self::Shortcut(s) => {
                 shortcut_codes(s)?;
             }
+            Self::ModifiedMouse { modifiers, .. } => Modifier::validate_mouse_chord(modifiers)?,
             Self::Wheel(v) => ensure!(matches!(v, -1 | 1), "휠 방향 오류"),
             Self::Layer(i) => ensure!(*i < layer_count, "레이어 번호 오류"),
             Self::Launch(path) => ensure!(
@@ -303,13 +404,17 @@ impl Action {
             Self::Pass => "장치 신호 그대로",
             Self::Ignore => "입력 무시",
             Self::Shortcut(s) => return s.clone(),
-            Self::Wheel(1) => "휠 위",
-            Self::Wheel(_) => "휠 아래",
-            Self::Click(m) => match m {
-                Mouse::Left => "왼쪽 클릭",
-                Mouse::Middle => "가운데 클릭",
-                Mouse::Right => "오른쪽 클릭",
-            },
+            Self::Wheel(1) => MouseTarget::WheelUp.label(),
+            Self::Wheel(_) => MouseTarget::WheelDown.label(),
+            Self::Click(m) => MouseTarget::Click(*m).label(),
+            Self::ModifiedMouse { modifiers, target } => {
+                return modifiers
+                    .iter()
+                    .map(|m| m.label())
+                    .chain([target.label()])
+                    .collect::<Vec<_>>()
+                    .join("+");
+            }
             Self::Media(m) => match m {
                 Media::Up => "음량 높이기",
                 Media::Down => "음량 낮추기",
@@ -348,13 +453,11 @@ pub fn shortcut_codes(chord: &str) -> Result<Vec<u16>> {
     let key = parts.next_back().unwrap_or_default();
     let mut codes = vec![];
     for m in parts {
-        let code = match m {
-            "Ctrl" => 29,
-            "Shift" => 42,
-            "Alt" => 56,
-            "Super" => 125,
-            _ => bail!("지원하지 않는 보조 키"),
-        };
+        let code = Modifier::ALL
+            .into_iter()
+            .find(|key| key.label() == m)
+            .ok_or_else(|| anyhow::anyhow!("지원하지 않는 보조 키"))?
+            .code();
         ensure!(!codes.contains(&code), "중복된 보조 키");
         codes.push(code);
     }

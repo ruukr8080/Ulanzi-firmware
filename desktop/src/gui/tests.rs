@@ -15,7 +15,7 @@ fn device_and_comparison_keep_the_same_gesture_and_columns() {
     selected.matrix = false;
     assert_eq!(selected.key, "b6-dbl");
 }
-use crate::model::{Action, Page, Profile, Row};
+use crate::model::{Action, Modifier, Mouse, MouseTarget, Page, Profile, Row};
 
 #[test]
 fn pair_assign_inherit_undo_and_trial_are_independent() {
@@ -169,15 +169,18 @@ fn trial_uses_the_gesture_engine_without_executing_applications() {
 
 use super::{paint::fonts, Pane, Workbench};
 use eframe::egui::{
-    pos2, vec2, Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
+    pos2, vec2, Context, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
+    Shape,
 };
-fn frame(app: &mut Workbench, ctx: &Context, events: Vec<Event>) {
+fn frame(app: &mut Workbench, ctx: &Context, events: Vec<Event>) -> FullOutput {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1080., 740.))),
         events,
         ..Default::default()
     };
-    ctx.run_ui(input, |ui| app.show(ui)).textures_delta.clear();
+    let mut out = ctx.run_ui(input, |ui| app.show(ui));
+    out.textures_delta.clear();
+    out
 }
 fn drag(app: &mut Workbench, ctx: &Context, from: Pos2, to: Pos2) {
     let button = |pos, pressed| Event::PointerButton {
@@ -200,6 +203,28 @@ fn drag(app: &mut Workbench, ctx: &Context, from: Pos2, to: Pos2) {
 fn click(app: &mut Workbench, ctx: &Context, x: f32, y: f32) {
     drag(app, ctx, pos2(x, y), pos2(x, y));
 }
+fn label_pos(out: &FullOutput, label: &str) -> Pos2 {
+    out.shapes
+        .iter()
+        .rev()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == label => {
+                let rect = t.visual_bounding_rect();
+                assert!(
+                    s.clip_rect.contains_rect(rect),
+                    "clipped {label} at {rect:?}, visible {:?}",
+                    s.clip_rect
+                );
+                Some(rect.center())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing button {label}"))
+}
+fn click_label(app: &mut Workbench, ctx: &Context, label: &str) {
+    let pos = label_pos(&frame(app, ctx, vec![]), label);
+    drag(app, ctx, pos, pos);
+}
 fn press(app: &mut Workbench, ctx: &Context, key: Key, modifiers: Modifiers) {
     frame(
         app,
@@ -213,6 +238,118 @@ fn press(app: &mut Workbench, ctx: &Context, key: Key, modifiers: Modifiers) {
         }],
     );
 }
+#[test]
+fn mouse_shortcuts_start_unmodified_and_only_assign_on_confirmation() {
+    let ctx = Context::default();
+    fonts(&ctx);
+    let mut app = Workbench::new(Ok(Profile::default()), |p, _| p.validate());
+    app.editor.select(1, "b1-dbl");
+    for label in [
+        "＋ 사용자 단축키",
+        "마우스",
+        "사이드 버튼 4",
+        "이 조합 지정",
+    ] {
+        click_label(&mut app, &ctx, label);
+    }
+    assert!(app.pane.is_none());
+    assert_eq!(
+        app.editor.draft.resolve(1, "b1-dbl"),
+        Action::Click(Mouse::Side4)
+    );
+    assert_eq!(app.editor.history.len(), 1);
+    assert_eq!(app.editor.selected.key, "b1-dbl");
+    press(&mut app, &ctx, Key::Z, Modifiers::COMMAND);
+    assert_eq!(app.editor.draft, app.saved);
+    for label in ["＋ 사용자 단축키", "마우스", "휠 위", "Ctrl"] {
+        click_label(&mut app, &ctx, label);
+    }
+    press(&mut app, &ctx, Key::Escape, Modifiers::NONE);
+    assert!(app.pane.is_none());
+    assert_eq!(app.editor.draft, app.saved);
+}
+
+#[test]
+fn switching_shortcut_types_keeps_keyboard_and_mouse_combinations_independent() {
+    let ctx = Context::default();
+    fonts(&ctx);
+    let mut app = Workbench::new(Ok(Profile::default()), |p, _| p.validate());
+    for label in [
+        "＋ 사용자 단축키",
+        "마우스",
+        "휠 위",
+        "Ctrl",
+        "키보드",
+        "마우스",
+        "이 조합 지정",
+    ] {
+        click_label(&mut app, &ctx, label);
+    }
+    let action = Action::ModifiedMouse {
+        modifiers: vec![Modifier::Ctrl],
+        target: MouseTarget::WheelUp,
+    };
+    assert_eq!(app.editor.draft.resolve(1, "cw"), action);
+    assert_eq!(simulate(&mut app.editor.trial(), "cw", "firefox"), [action]);
+    for label in [
+        "＋ 사용자 단축키",
+        "마우스",
+        "Alt",
+        "키보드",
+        "이 조합 지정",
+    ] {
+        click_label(&mut app, &ctx, label);
+    }
+    assert_eq!(
+        app.editor.draft.resolve(1, "cw"),
+        Action::Shortcut("Ctrl+Shift+P".into())
+    );
+}
+
+#[test]
+fn mouse_shelf_includes_all_buttons_and_both_wheel_directions() {
+    let ctx = Context::default();
+    fonts(&ctx);
+    let mut app = Workbench::new(Ok(Profile::default()), |p, _| p.validate());
+    app.group = 2;
+    for target in MouseTarget::ALL {
+        click_label(&mut app, &ctx, target.label());
+        assert_eq!(app.editor.draft.resolve(1, "cw"), target.action(vec![]));
+    }
+}
+
+#[test]
+fn minimum_window_fits_the_mouse_shortcut_controls() {
+    let ctx = Context::default();
+    fonts(&ctx);
+    let mut app = Workbench::new(Ok(Profile::default()), |p, _| p.validate());
+    for label in [
+        "＋ 사용자 단축키",
+        "마우스",
+        "사이드 버튼 4",
+        "Shift",
+        "Ctrl",
+        "Super",
+        "Alt",
+    ] {
+        click_label(&mut app, &ctx, label);
+    }
+    let narrow = || RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(380., 430.))),
+        ..Default::default()
+    };
+    ctx.run_ui(narrow(), |ui| app.show(ui))
+        .textures_delta
+        .clear();
+    let mut out = ctx.run_ui(narrow(), |ui| app.show(ui));
+    out.textures_delta.clear();
+    for target in MouseTarget::ALL {
+        label_pos(&out, target.label());
+    }
+    label_pos(&out, "Ctrl+Alt+Shift+Super+사이드 버튼 4");
+    label_pos(&out, "이 조합 지정");
+}
+
 #[test]
 fn pointer_drag_and_keyboard_work_in_the_native_layout() {
     let ctx = Context::default();

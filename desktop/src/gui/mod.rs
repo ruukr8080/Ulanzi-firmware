@@ -58,6 +58,8 @@ impl Workbench {
             Ok("light") => ctx.set_theme(Theme::Light),
             Ok("trial") => self.pane = Some(Pane::trial(&self.editor)),
             Ok("shortcut") => self.pane = Some(Pane::shortcut()),
+            Ok("mouse-shortcut") => self.pane = Some(Pane::mouse_shortcut()),
+            Ok("mouse-shelf") => self.group = 2,
             Ok("review") => self.pane = Some(Pane::Review),
             Ok("studio") => {
                 if let Some(path) = std::env::var_os("DIAL_STUDIO_PATH") {
