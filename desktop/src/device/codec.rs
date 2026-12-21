@@ -9,6 +9,8 @@ use evdev::{
 };
 use std::collections::BTreeMap;
 
+const WHEEL_UNITS_PER_STEP: i32 = 120;
+
 const MEDIA: [(Media, K); 6] = [
     (Media::Up, K::KEY_VOLUMEUP),
     (Media::Down, K::KEY_VOLUMEDOWN),
@@ -77,7 +79,11 @@ pub(super) fn frames(action: &Action) -> Result<Vec<Vec<InputEvent>>> {
         return Ok(reports);
     }
     Ok(match signal(action)? {
-        Signal::Wheel(dir) => vec![vec![*RelativeAxisEvent::new(R::REL_WHEEL, dir.into())]],
+        // Two representations of the same detent, followed by one SYN_REPORT.
+        Signal::Wheel(dir) => vec![vec![
+            *RelativeAxisEvent::new(R::REL_WHEEL, dir.into()),
+            *RelativeAxisEvent::new(R::REL_WHEEL_HI_RES, i32::from(dir) * WHEEL_UNITS_PER_STEP),
+        ]],
         Signal::Keys(keys) => key_reports(&keys).into(),
     })
 }
@@ -160,10 +166,13 @@ impl Codec {
                 // A report can contain both representations of the same turn.
                 EventSummary::RelativeAxis(_, R::REL_WHEEL_HI_RES, delta) => {
                     if !coarse {
-                        ensure!(delta.unsigned_abs() <= 64 * 120, "휠 입력 범위 오류");
+                        ensure!(
+                            delta.unsigned_abs() <= 64 * WHEEL_UNITS_PER_STEP as u32,
+                            "휠 입력 범위 오류"
+                        );
                         self.remainder += delta;
-                        self.wheel(self.remainder / 120, out)?;
-                        self.remainder %= 120;
+                        self.wheel(self.remainder / WHEEL_UNITS_PER_STEP, out)?;
+                        self.remainder %= WHEEL_UNITS_PER_STEP;
                     }
                 }
                 EventSummary::RelativeAxis(_, _, _) => self.passthrough(event, out),

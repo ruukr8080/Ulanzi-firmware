@@ -337,12 +337,23 @@ struct Output {
     keyboard: VirtualDevice,
     mouse: VirtualDevice,
 }
+
+// The Dial also exposes REL_HWHEEL_HI_RES. If only that high-resolution
+// axis is advertised, libinput can suppress vertical ScrollWheel events.
+const MOUSE_AXES: [R; 5] = [
+    R::REL_X,
+    R::REL_Y,
+    R::REL_WHEEL,
+    R::REL_WHEEL_HI_RES,
+    R::REL_HWHEEL,
+];
+
 impl Output {
     fn new(sources: &[RawDevice; 2]) -> io::Result<Self> {
         // Only the four chord modifiers are also advertised on the mouse.
         let mut keys = AttributeSet::from_iter((1..=K::KEY_F24.0).map(K));
         let mut mouse_keys = mouse_keys();
-        let mut axes = AttributeSet::from_iter([R::REL_X, R::REL_Y, R::REL_WHEEL, R::REL_HWHEEL]);
+        let mut axes = AttributeSet::from_iter(MOUSE_AXES);
         for source in sources {
             for k in source.supported_keys().into_iter().flatten() {
                 if (K::BTN_LEFT..=K::BTN_TASK).contains(&k) {
@@ -352,9 +363,7 @@ impl Output {
                 }
             }
             for axis in source.supported_relative_axes().into_iter().flatten() {
-                if axis != R::REL_WHEEL_HI_RES {
-                    axes.insert(axis);
-                }
+                axes.insert(axis);
             }
         }
         let keyboard = VirtualDevice::builder()?

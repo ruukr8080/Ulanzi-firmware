@@ -323,8 +323,40 @@ fn virtual_output_chords_release_in_reverse_order_in_a_separate_report() -> Resu
         frames(&Action::Media(Media::Next))?,
         [vec![key(K::KEY_NEXTSONG, 1)], vec![key(K::KEY_NEXTSONG, 0)]]
     );
-    assert_eq!(frames(&Action::Wheel(-1))?, [vec![rel(R::REL_WHEEL, -1)]]);
     assert!(frames(&Action::Launch("/bin/false".into())).is_err());
+    Ok(())
+}
+
+fn wheel_step(dir: i32) -> Vec<InputEvent> {
+    vec![rel(R::REL_WHEEL, dir), rel(R::REL_WHEEL_HI_RES, dir * 120)]
+}
+
+#[test]
+fn volume_dial_maps_to_one_complete_wheel_report_per_step() -> Result<()> {
+    let mut profile = Profile::default();
+    profile.layers[0]
+        .bindings
+        .insert("cw".into(), Action::Wheel(-1));
+    profile.layers[0]
+        .bindings
+        .insert("ccw".into(), Action::Wheel(1));
+    let mut engine = crate::engine::Engine::new(profile.clone());
+    let mut sent = Vec::new();
+    for (i, code) in [K::KEY_VOLUMEUP, K::KEY_VOLUMEDOWN].into_iter().enumerate() {
+        for input in mapped(decode(&profile, &[key(code, 1), key(code, 0)])?) {
+            for action in engine.feed(input, i as u64) {
+                emit_action(&action, |node, report| {
+                    assert_eq!(node, OutputNode::Mouse);
+                    for event in report {
+                        assert!(MOUSE_AXES.contains(&R(event.code())));
+                    }
+                    sent.push(report.to_vec());
+                    Ok(())
+                })?;
+            }
+        }
+    }
+    assert_eq!(sent, [wheel_step(-1), wheel_step(1)]);
     Ok(())
 }
 
@@ -368,19 +400,19 @@ fn modified_pointer_brackets_all_reports_on_one_mouse_node() -> Result<()> {
     }
     assert!(!keys.contains(K::KEY_C));
     for (target, pointer) in [
-        (MouseTarget::WheelUp, vec![rel(R::REL_WHEEL, 1)]),
-        (MouseTarget::WheelDown, vec![rel(R::REL_WHEEL, -1)]),
+        (MouseTarget::WheelUp, vec![wheel_step(1)]),
+        (MouseTarget::WheelDown, vec![wheel_step(-1)]),
         (
             MouseTarget::Click(Mouse::Left),
-            vec![key(K::BTN_LEFT, 1), key(K::BTN_LEFT, 0)],
+            vec![vec![key(K::BTN_LEFT, 1)], vec![key(K::BTN_LEFT, 0)]],
         ),
         (
             MouseTarget::Click(Mouse::Right),
-            vec![key(K::BTN_RIGHT, 1), key(K::BTN_RIGHT, 0)],
+            vec![vec![key(K::BTN_RIGHT, 1)], vec![key(K::BTN_RIGHT, 0)]],
         ),
         (
             MouseTarget::Click(Mouse::Side4),
-            vec![key(K::BTN_BACK, 1), key(K::BTN_BACK, 0)],
+            vec![vec![key(K::BTN_BACK, 1)], vec![key(K::BTN_BACK, 0)]],
         ),
     ] {
         let action = target.action(vec![Modifier::Ctrl, Modifier::Shift]);
@@ -391,7 +423,7 @@ fn modified_pointer_brackets_all_reports_on_one_mouse_node() -> Result<()> {
             Ok(())
         })?;
         let mut expected = vec![vec![key(K::KEY_LEFTCTRL, 1), key(K::KEY_LEFTSHIFT, 1)]];
-        expected.extend(pointer.into_iter().map(|event| vec![event]));
+        expected.extend(pointer);
         expected.push(vec![key(K::KEY_LEFTSHIFT, 0), key(K::KEY_LEFTCTRL, 0)]);
         assert_eq!(sent, expected);
     }
