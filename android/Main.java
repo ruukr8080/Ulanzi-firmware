@@ -24,14 +24,18 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private Button rotation, moveMute;
     private boolean resumed;
     private TextView lockedCounts;
-    private EditText host, secret;
+    private EditText host;
+    private Button pc, policy, remove, updateHost;
+    private ProfileStore profiles;
+    private Wire checking;
+    private AlertDialog consent;
+    private static final String[] POLICIES={"자동 연결","요청 시 연결","거부"};
     private InputDevice selected;
     private Mapping map;
     private SharedPreferences prefs;
     private int learning = -1, count;
     private volatile Wire wire;
     private Scanner scanner;
-    private int verification;
     private boolean pendingScan;
 
     private TextView label(String text, int size) {
@@ -130,7 +134,22 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             });
         }
         label("03   PC 연결  ·  TCP 39170",19);
-        label("연결 키는 메모리에만 유지됩니다. PC 전송을 쓰려면 접근성에서 회전 진단을 켜세요.",14);
+        profiles=profiles(this);
+        pc=button(page,"",v->chooseProfile());
+        policy=button(page,"",v->{
+            ProfileStore.Profile p=profiles.selected();
+            if (p==null) return;
+            new AlertDialog.Builder(this).setTitle("연결 정책").setItems(POLICIES,(d,i)->
+                changeProfile(()->profiles.save(p.id,p.name,p.host,ControlPolicy.Policy.values()[i]))).show();
+        });
+        remove=button(page,"선택한 PC 삭제",v->{
+            ProfileStore.Profile p=profiles.selected();
+            if (p==null) return;
+            new AlertDialog.Builder(this).setTitle(p.name+" 삭제")
+                .setMessage("제어를 중지하고 이 폰에서 연결 키를 삭제합니다.")
+                .setPositiveButton("삭제",(d,i)->changeProfile(()->profiles.remove(p.id)))
+                .setNegativeButton("취소",null).show();
+        });
         button(page,"PC QR 코드 스캔",v->{
             stopSending();
             learning=-1;
@@ -139,17 +158,23 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             else requestPermissions(new String[]{android.Manifest.permission.CAMERA},42);
         });
         host=field("PC의 내부 IPv4 주소",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        secret=field("연결 키 64자리",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        updateHost=button(page,"기존 키로 주소 확인 후 변경",v->verifyStored(true));
+        button(page,"새 PC 키 직접 입력",v->{
+            EditText secret=new EditText(this);
+            secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            secret.setSaveEnabled(false);
+            secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            new AlertDialog.Builder(this).setTitle("연결 키 64자리").setView(secret)
+                .setPositiveButton("인증",(d,i)->{
+                    try {
+                        verifyPairing(new Pairing("neuzot-dial-v1:"+host.getText().toString().trim()+":"+secret.getText().toString().trim()));
+                    } catch (Exception e) {network.setText("내부 IPv4 주소와 연결 키를 확인하세요.");}
+                }).setOnDismissListener(d->secret.getText().clear()).setNegativeButton("취소",null).show();
+        });
         label("전송 중에는 다른 앱과 잠금 화면에서도 등록한 키로 PC를 조작할 수 있습니다. 종료하려면 전송 중지를 누르세요.",14);
-        toggle=button(page,"",v->{
-            if (wire!=null) {stopSending();return;}
-            try {
-                Wire client=new Wire(host.getText().toString().trim(),secret.getText().toString().trim());
-                learning=-1;
-                refresh();
-                verify(client,null);
-            } catch (Exception e) {network.setText("내부 IPv4 주소와 64자리 16진수 키를 확인하세요.");}
+        toggle=button(page,"PC 전송 시작",v->{
+            if (wire!=null || checking!=null) stopSending();
+            else verifyStored(false);
         });
         network=label("",15);
         network.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -175,42 +200,107 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         else pendingScan=true;
     }
 
-    void verifyPairing(Pairing pairing) {
-        host.setText("");
-        secret.setText("");
-        verify(pairing.client,pairing);
+    static ProfileStore profiles(Context context) {
+        SharedPreferences prefs=context.getSharedPreferences("pc-profiles",MODE_PRIVATE);
+        return new ProfileStore(new ProfileStore.Storage() {
+            public Map<String,String> read() {
+                Map<String,String> data=new HashMap<>();
+                for (String id:prefs.getAll().keySet()) data.put(id,prefs.getString(id,null));
+                return data;
+            }
+            public void write(Map<String,String> data) {
+                SharedPreferences.Editor editor=prefs.edit().clear();
+                for (Map.Entry<String,String> e:data.entrySet()) editor.putString(e.getKey(),e.getValue());
+                if (!editor.commit()) throw new IllegalStateException();
+            }
+        },new ProfileKeys());
     }
 
-    private void verify(Wire client, Pairing pairing) {
-        int attempt=++verification;
+    private void showProfile() {
+        ProfileStore.Profile p=profiles.selected();
+        pc.setText(p==null ? "등록 PC 선택" : p.name+" · "+p.host+" · 변경");
+        policy.setText(p==null ? "연결 정책" : "연결 정책 · "+POLICIES[p.policy.ordinal()]);
+        policy.setEnabled(p!=null);
+        remove.setEnabled(p!=null);
+        updateHost.setEnabled(p!=null && p.policy==ControlPolicy.Policy.AUTO);
+        host.setText(p==null ? "" : p.host);
+    }
+
+    private void chooseProfile() {
+        List<ProfileStore.Profile> list=profiles.all();
+        String[] items=new String[list.size()];
+        for (int i=0;i<items.length;i++) items[i]=list.get(i).name+" · "+list.get(i).host;
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("등록 PC 선택");
+        if (list.isEmpty()) dialog.setMessage("QR을 스캔하거나 주소와 키를 입력하세요.");
+        else dialog.setItems(items,(d,i)->changeProfile(()->profiles.select(list.get(i).id)));
+        dialog.setNegativeButton("취소",null).show();
+    }
+
+    private void changeProfile(Runnable edit) {
+        stopSending();
+        try {edit.run();}
+        catch (RuntimeException e) {network.setText("PC 설정을 변경하지 못했습니다. 저장소와 키 상태를 확인하세요.");}
+        showProfile();
+        refresh();
+    }
+
+    void verifyPairing(Pairing pairing) {
+        stopSending();
+        verify(pairing.client,()->{
+            EditText name=new EditText(this);
+            name.setSaveEnabled(false);
+            name.setHint("PC 이름");
+            name.setText(pairing.host);
+            consent=new AlertDialog.Builder(this).setTitle("PC 인증 완료 · "+pairing.host)
+                .setMessage("연결 키를 Android Keystore에 저장하고 이 PC를 선택할까요? 제어를 켜면 자동 연결됩니다.")
+                .setView(name).setPositiveButton("저장",(d,i)->{
+                    String title=name.getText().toString().trim();
+                    changeProfile(()->profiles.register(title.isEmpty()?pairing.host:title,
+                        pairing.host,ControlPolicy.Policy.AUTO,pairing.keyBytes()));
+                }).setNegativeButton("취소",null).setOnDismissListener(d->consent=null).show();
+        });
+    }
+
+    private void verifyStored(boolean edit) {
+        ProfileStore.Profile p=profiles.selected();
+        if (p==null || p.policy!=ControlPolicy.Policy.AUTO) {
+            network.setText("자동 연결 PC를 선택하세요.");
+            return;
+        }
+        String target=edit ? host.getText().toString().trim() : p.host;
+        stopSending();
+        try {
+            Wire client=new Wire(Wire.address(target),new ProfileKeys().get(p.id));
+            verify(client,()->{
+                ProfileStore.Profile current=profiles.selected();
+                if (current==null || !p.id.equals(current.id) || p.policy!=current.policy) return;
+                if (edit) {
+                    changeProfile(()->profiles.save(p.id,p.name,target,p.policy));
+                } else if (RotationService.start(client,selected,map)) activate(client);
+                else network.setText("전송 준비 실패 · 회전 진단 접근성 서비스와 장치 연결을 확인하세요.");
+            });
+        } catch (Exception e) {network.setText("내부 IPv4 주소와 등록 키를 확인하세요.");}
+    }
+
+    private void verify(Wire client,Runnable success) {
+        learning=-1;
+        checking=client;
+        refresh();
         host.setEnabled(false);
-        secret.setEnabled(false);
-        toggle.setEnabled(false);
-        network.setText(client.address.getAddress().getHostAddress()+" · PC 연결 및 인증 확인 중…");
+        toggle.setText("인증 취소");
+        network.setText("PC 인증 확인 중…");
         worker.execute(()->{
             try {
                 client.send(0);
                 runOnUiThread(()->{
-                    if (verification!=attempt) return;
-                    if (pairing!=null) {
-                        stopSending();
-                        host.setText(pairing.host);
-                        secret.setText(pairing.secret);
-                        refresh();
-                        network.setText(selected==null ? "PC 인증 완료 · 위에서 장치를 선택하고 전송을 시작하세요."
-                            : "PC 인증 완료 · PC 전송 시작을 누르세요.");
-                        return;
-                    }
-                    if (!RotationService.start(client,selected,map)) {
-                        stopSending();
-                        network.setText("전송 준비 실패 · 회전 진단 접근성 서비스와 장치 연결을 확인하세요.");
-                        return;
-                    }
-                    activate(client);
+                    if (checking!=client || !resumed) return;
+                    checking=null;
+                    stopSending();
+                    success.run();
                 });
             } catch (Exception failure) {
                 runOnUiThread(()->{
-                    if (verification!=attempt) return;
+                    if (checking!=client || !resumed) return;
                     stopSending();
                     network.setText(TransferStatus.error(failure));
                 });
@@ -221,7 +311,6 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private void activate(Wire client) {
         wire=client;
         host.setEnabled(false);
-        secret.setEnabled(false);
         toggle.setEnabled(true);
         toggle.setText("전송 중지");
         network.setText("PC 인증 완료 · "+client.address.getAddress().getHostAddress());
@@ -324,7 +413,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private void refresh() {
         if (resumed) RotationService.attach(this);
         moveMute.setVisibility(map.misplacedMute()?View.VISIBLE:View.GONE);
-        toggle.setEnabled(wire!=null || selected!=null);
+        toggle.setEnabled(checking!=null || wire!=null || selected!=null);
         for (int i=0;i<10;i++) {
             slots[i].setEnabled(selected!=null);
             choices[i].setEnabled(selected!=null);
@@ -334,15 +423,16 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     private void stopSending() {
-        verification++;
+        if (checking!=null) checking.cancel();
+        checking=null;
         Wire old=wire;
         wire=null;
+        if (old!=null) old.cancel();
         RotationService.stop(old);
         lockedCounts.setVisibility(View.GONE);
         worker.getQueue().clear();
         host.setEnabled(true);
-        secret.setEnabled(true);
-        toggle.setEnabled(wire!=null || selected!=null);
+        toggle.setEnabled(checking!=null || wire!=null || selected!=null);
         toggle.setText("PC 전송 시작");
         network.setText("진단만 사용 중");
     }
@@ -445,6 +535,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        showProfile();
         manager.registerInputDeviceListener(this,null);
         resolveDial();
         LockedSession session=RotationService.current();
@@ -463,6 +554,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
 
     @Override protected void onPause() {
         resumed=false;
+        if (consent!=null) consent.dismiss();
+        if (checking!=null) stopSending();
         if (scanner!=null) {scanner.dismiss();scanner=null;}
         RotationService.detach(this);
         manager.unregisterInputDeviceListener(this);

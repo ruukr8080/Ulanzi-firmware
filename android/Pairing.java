@@ -21,6 +21,8 @@ final class Pairing {
             throw new IllegalArgumentException();
     }
 
+    byte[] keyBytes() {return Wire.parseKey(secret);}
+
     static Pairing decode(byte[] data, int width, int height) throws ReaderException, IOException {
         LuminanceSource source = new PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false);
         BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
