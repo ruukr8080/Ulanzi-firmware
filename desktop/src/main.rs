@@ -49,7 +49,6 @@ fn run() -> Result<()> {
             println!("레이어 {}개 · 장치 {selected}", p.layers.len());
         }
         [flag] if flag == "--check-ipc" => {
-            runtime::check_session()?;
             let app = runtime::current_app()?;
             println!(
                 "Neuzot IPC 연결됨 · 잠금 해제 확인 · 앱 ID {}",

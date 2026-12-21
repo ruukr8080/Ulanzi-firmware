@@ -86,11 +86,6 @@ impl<'a> Session<'a> {
     }
 }
 
-pub fn check_session() -> Result<()> {
-    Session::acquire(&socket_path()?).context(SESSION_WAIT)?;
-    Ok(())
-}
-
 fn request(path: &Path, cmd: &str) -> Result<String> {
     let mut stream = connect(path)?;
     writeln!(stream, "{cmd}")?;
@@ -256,7 +251,11 @@ fn socket_path() -> Result<PathBuf> {
 }
 
 pub fn current_app() -> Result<String> {
-    focused(&socket_path()?)
+    let path = socket_path()?;
+    let session = Session::acquire(&path).context(SESSION_WAIT)?;
+    let app = focused(&path)?;
+    session.check()?;
+    Ok(app)
 }
 
 fn revision(path: &Path) -> Option<(u64, i64, i64)> {

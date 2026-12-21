@@ -60,3 +60,36 @@ fn ipc_check_does_not_report_ready_or_query_focus_when_locked() {
     assert!(!result.status.success());
     assert!(result.stdout.is_empty());
 }
+
+#[test]
+fn ipc_check_requires_one_uninterrupted_unlocked_interval() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixListener,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("mock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let compositor = std::thread::spawn(move || {
+        let next_request = |expected: &str| {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            assert_eq!(line, expected);
+            stream
+        };
+        let mut lease = next_request("hold-unlocked\n");
+        lease.write_all(b"ok\n").unwrap();
+        let mut focus = next_request("focused\n");
+        drop(lease);
+        focus.write_all(b"{\"app_id\":\"example\"}\n").unwrap();
+    });
+    let result = isolated(&temp)
+        .env("NEUZOT_COMP_SOCK", path)
+        .arg("--check-ipc")
+        .output()
+        .unwrap();
+    compositor.join().unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+}
