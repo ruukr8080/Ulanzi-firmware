@@ -2,6 +2,7 @@ use mdns_sd::{IfKind, IfPredicate, ServiceDaemon, ServiceInfo};
 use std::{io, net::SocketAddrV4, time::Duration};
 
 pub struct Advertisement {
+    pub index: std::num::NonZeroU32,
     daemon: ServiceDaemon,
     fullname: String,
 }
@@ -20,9 +21,10 @@ impl Drop for Advertisement {
 
 pub fn publish(interface: &str, addr: SocketAddrV4) -> io::Result<Advertisement> {
     let ip = *addr.ip();
-    if super::lan::current(interface) != Some(ip) {
-        return Err(io::ErrorKind::AddrNotAvailable.into());
-    }
+    let index = super::lan::current(interface)
+        .filter(|endpoint| *endpoint.addr.ip() == ip)
+        .ok_or(io::ErrorKind::AddrNotAvailable)?
+        .index;
     let name = format!("neuzot-dial-{}", hex::encode(&super::random()[..8]));
     let mut info = ServiceInfo::new(
         "_neuzot-dial._tcp.local.",
@@ -35,10 +37,11 @@ pub fn publish(interface: &str, addr: SocketAddrV4) -> io::Result<Advertisement>
     .map_err(io::Error::other)?;
     let interface = interface.to_owned();
     let selected = IfKind::Predicate(IfPredicate::new(move |i| {
-        super::lan::candidate(&interface, i) == Some(ip)
+        i.index == Some(index.get()) && super::lan::candidate(&interface, i) == Some(ip)
     }));
     info.set_interfaces(vec![selected.clone()]);
     let ad = Advertisement {
+        index,
         daemon: ServiceDaemon::new().map_err(io::Error::other)?,
         fullname: info.get_fullname().to_owned(),
     };

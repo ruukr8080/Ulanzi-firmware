@@ -3,6 +3,7 @@ use socket2::{Domain, Socket, Type};
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, Shutdown, SocketAddrV4, TcpListener},
+    num::NonZeroU32,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -25,13 +26,26 @@ pub fn candidate(interface: &str, i: &if_addrs::Interface) -> Option<Ipv4Addr> {
     }
 }
 
-pub fn current(interface: &str) -> Option<Ipv4Addr> {
-    let ips: Vec<_> = if_addrs::get_if_addrs()
-        .ok()?
-        .into_iter()
-        .filter_map(|i| candidate(interface, &i))
-        .collect();
-    select(&ips)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Endpoint {
+    pub addr: SocketAddrV4,
+    pub index: NonZeroU32,
+}
+
+fn snapshot(interface: &str, entries: &[if_addrs::Interface]) -> Option<Endpoint> {
+    let (ips, indices): (Vec<_>, Vec<_>) = entries
+        .iter()
+        .filter_map(|i| candidate(interface, i).map(|ip| (ip, i.index)))
+        .unzip();
+    let ip = select(&ips)?;
+    Some(Endpoint {
+        addr: SocketAddrV4::new(ip, 39170),
+        index: NonZeroU32::new(indices.first().copied().flatten()?)?,
+    })
+}
+
+pub fn current(interface: &str) -> Option<Endpoint> {
+    snapshot(interface, &if_addrs::get_if_addrs().ok()?)
 }
 
 fn reconcile<T: Eq + Copy, L, A>(
@@ -65,9 +79,10 @@ impl Drop for Receiver {
     }
 }
 
-fn bind(interface: &str, addr: SocketAddrV4, key: Key, live: bool) -> io::Result<Receiver> {
+fn bind(interface: &str, endpoint: Endpoint, key: Key, live: bool) -> io::Result<Receiver> {
+    let addr = endpoint.addr;
     let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
-    socket.bind_device(Some(interface.as_bytes()))?;
+    socket.bind_device_by_index_v4(Some(endpoint.index))?;
     socket.set_reuse_address(true)?;
     socket.bind(&addr.into())?;
     socket.listen(32)?;
@@ -79,7 +94,7 @@ fn bind(interface: &str, addr: SocketAddrV4, key: Key, live: bool) -> io::Result
         valid: valid.clone(),
     };
     thread::Builder::new().spawn(move || {
-        let fresh = || current(&interface) == Some(*addr.ip()) && valid.load(Ordering::Acquire);
+        let fresh = || current(&interface) == Some(endpoint) && valid.load(Ordering::Acquire);
         for stream in listener.incoming() {
             if !fresh() {
                 break;
@@ -107,12 +122,18 @@ pub fn run(interface: &str, key: Key, live: bool) -> ! {
         {
             active = None;
         }
-        let addr = current(interface).map(|ip| SocketAddrV4::new(ip, 39170));
+        let addr = current(interface);
         if let Err(e) = reconcile(
             &mut active,
             addr,
             |a| bind(interface, a, key, live),
-            |a| discovery::publish(interface, a),
+            |a| {
+                let ad = discovery::publish(interface, a.addr)?;
+                if ad.index != a.index {
+                    return Err(io::ErrorKind::AddrNotAvailable.into());
+                }
+                Ok(ad)
+            },
         ) {
             let stage = if active.is_none() {
                 "bind"
@@ -130,11 +151,10 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    #[test]
-    fn selection_and_advertising_require_exact_operational_interface() {
+    fn interface_entry() -> if_addrs::Interface {
         use if_addrs::{IfAddr, IfOperStatus, Ifv4Addr, Interface};
         let ip = Ipv4Addr::new(10, 0, 0, 1);
-        let mut entry = Interface {
+        Interface {
             name: "lan0".into(),
             addr: IfAddr::V4(Ifv4Addr {
                 ip,
@@ -145,8 +165,44 @@ mod tests {
             index: Some(1),
             oper_status: IfOperStatus::Up,
             is_p2p: false,
-        };
-        assert_eq!(candidate("lan0", &entry), Some(ip));
+        }
+    }
+
+    #[test]
+    fn same_ip_on_recreated_interface_rebinds_and_republishes() {
+        let events = RefCell::new(Vec::new());
+        let mut active = None;
+        let mut entry = interface_entry();
+        for (index, label) in [(1, 'A'), (1, 'A'), (2, 'B')] {
+            entry.index = Some(index);
+            let next = snapshot("lan0", std::slice::from_ref(&entry)).unwrap();
+            reconcile(
+                &mut active,
+                Some(next),
+                |_| {
+                    events.borrow_mut().push(format!("bind {label}"));
+                    Ok(())
+                },
+                |_| {
+                    events.borrow_mut().push(format!("publish {label}"));
+                    Ok(Ad(&events, label))
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            *events.borrow(),
+            ["bind A", "publish A", "withdraw A", "bind B", "publish B"]
+        );
+        entry.index = None;
+        assert!(snapshot("lan0", &[entry]).is_none());
+    }
+
+    #[test]
+    fn selection_and_advertising_require_exact_operational_interface() {
+        use if_addrs::IfOperStatus;
+        let mut entry = interface_entry();
+        assert_eq!(candidate("lan0", &entry), Some(Ipv4Addr::new(10, 0, 0, 1)));
         assert_eq!(candidate("lan1", &entry), None);
         entry.oper_status = IfOperStatus::Down;
         assert_eq!(candidate("lan0", &entry), None);
