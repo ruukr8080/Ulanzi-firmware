@@ -9,6 +9,7 @@ import android.net.Network;
 import java.net.InetSocketAddress;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import android.widget.Toast;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
@@ -82,11 +83,17 @@ public final class RotationService extends AccessibilityService implements Input
         return true;
     }
 
-    static boolean stop(Context context) {
+    private static void disableResume(Context context) {
         boolean saved=settings(context).edit().putBoolean("enabled",false).commit();
+        String warning=Startup.stopWarning(saved);
+        if (warning!=null) Toast.makeText(context,warning,Toast.LENGTH_LONG).show();
+    }
+
+    static void stop(Context context) {
+        disableResume(context);
+        // A registration key already consumed by the filter still owns its release.
         if (connected!=null) connected.clearSession();
-        clearRegistration();
-        return saved;
+        else update();
     }
 
     private void clearSession() {
@@ -103,7 +110,7 @@ public final class RotationService extends AccessibilityService implements Input
         Controller.Snapshot state=controller.snapshot();
         if (connected!=this || token==0 || token!=state.token || !id.equals(state.id)) return;
         // Preserve fallback routing now, but never prompt again after a service restart.
-        if (!allow) settings(this).edit().putBoolean("enabled",false).commit();
+        if (!allow) disableResume(this);
         controller.answer(id,token,allow);
     }
 
@@ -170,7 +177,7 @@ public final class RotationService extends AccessibilityService implements Input
 
     private static void update() {
         Main screen=screens.current();
-        boolean active=registration.active() || current()!=null || (screen!=null && screen.rotationReady());
+        boolean active=registration.needsFilter(current()!=null,screen!=null && screen.rotationReady());
         if (connected!=null) {
             AccessibilityServiceInfo info=connected.getServiceInfo();
             if (info!=null) {

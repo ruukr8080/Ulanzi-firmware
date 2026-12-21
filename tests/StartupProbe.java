@@ -8,6 +8,8 @@ public final class StartupProbe {
         }
         assert !Startup.shouldResume(true,false,true,true); // stopped before reboot
         assert !Startup.shouldResume(true,true,true,false); // permission revoked
+        assert Startup.stopWarning(true)==null;
+        assert Startup.stopWarning(false).contains("접근성 설정");
         System.out.println("StartupProbe passed");
     }
 }

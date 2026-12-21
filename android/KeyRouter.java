@@ -8,6 +8,10 @@ final class KeyRouter {
 
         boolean active() { return device>0; }
 
+        boolean needsFilter(boolean controlling,boolean learning) {
+            return active() || controlling || learning;
+        }
+
         void resolve(int id) {
             if (device!=id) device=code=scan=0;
         }

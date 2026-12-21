@@ -134,9 +134,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             LinearLayout row = new LinearLayout(this);
             page.addView(row,-1,-2);
             slots[i]=button(row,"",v->{
-                boolean cancel=learning==n;
-                stopSending();
-                learning=cancel ? -1 : n;
+                if (canStop()) stopSending();
+                learning=learning==n ? -1 : n;
                 refresh();
             });
             slots[i].setOnLongClickListener(v->{
@@ -473,8 +472,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         if (checking!=null) checking.cancel();
         checking=null;
         learning=-1;
-        if (!RotationService.stop(this))
-            Toast.makeText(this,"중지 상태 저장 실패 · 접근성 설정에서 다이얼 제어를 꺼 주세요.",Toast.LENGTH_LONG).show();
+        RotationService.stop(this);
         lockedCounts.setVisibility(View.GONE);
         worker.getQueue().clear();
         host.setEnabled(true);

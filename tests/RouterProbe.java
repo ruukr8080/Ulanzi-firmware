@@ -49,6 +49,17 @@ final class RouterProbe {
         assert held.route(7,24,115,false,false,true)==0;
         assert held.route(7,24,115,true,false,true)==1;
         assert held.active();
+        // Switching learning slots or stopping control cannot orphan a consumed down.
+        assert held.needsFilter(false,false);
+        held.resolve(7);
+        assert held.route(7,24,115,true,true,true)==-1;
+        assert held.route(7,24,115,false,false,true)==-1;
+        assert !held.needsFilter(false,false);
+        assert held.needsFilter(false,true);
+        assert held.route(7,24,115,true,false,true)==1;
+        held.resolve(0);
+        assert !held.needsFilter(false,false);
+        assert held.route(7,24,115,true,false,true)==1;
         assert held.route(7,24,115,true,true,false)==-1;
         assert held.route(1,24,115,false,false,false)==0;
         assert held.route(7,24,115,false,false,false)==-1;
