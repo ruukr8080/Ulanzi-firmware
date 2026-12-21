@@ -157,6 +157,9 @@ pub fn status() -> String {
 
 trait Source: Sized {
     fn open(profile: &Profile) -> Result<Self>;
+    fn mode(&self) -> &'static str {
+        ""
+    }
     fn poll(&mut self, now: u64) -> Result<Vec<(u64, Event)>>;
     fn forward(&mut self, event: evdev::InputEvent) -> Result<()>;
     fn emit(&mut self, action: &Action) -> Result<()>;
@@ -294,7 +297,7 @@ fn serve<S: Source>(
         let pin = if engine.pinned() { " · 고정" } else { "" };
         let text = match &alert {
             Some((until, note)) if now < *until => note.clone(),
-            _ => format!("PC 적용 중 · {layer}{pin}"),
+            _ => format!("PC 적용 중 · {layer}{pin}{}", source.mode()),
         };
         if last != text {
             write_status(lock, &text)?;
@@ -341,6 +344,9 @@ fn run_owner<S: Source>() -> Result<()> {
 }
 
 impl Source for crate::device::Capture {
+    fn mode(&self) -> &'static str {
+        self.mode()
+    }
     fn open(p: &Profile) -> Result<Self> {
         Self::open(p)
     }

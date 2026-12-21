@@ -233,6 +233,62 @@ fn dial_and_button_deliver_mouse_shortcuts_in_order_on_the_active_layer() {
 }
 
 #[test]
+fn held_turns_send_one_workspace_request_each_and_only_plain_turns_scroll() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("comp");
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = thread::spawn(move || {
+        let mut peer = accept(&listener, "hold-unlocked\n");
+        peer.write_all(b"ok\n").unwrap();
+        // Each focused query starts a new input batch. The final marker makes
+        // a missing last command fail immediately instead of blocking accept.
+        for cmd in [
+            "focused\n",
+            "focused\n",
+            "ws next\n",
+            "focused\n",
+            "ws prev\n",
+            "focused\n",
+            "done\n",
+        ] {
+            let mut stream = accept(&listener, cmd);
+            if cmd == "focused\n" {
+                stream.write_all(b"{\"app_id\":\"firefox\"}\n").unwrap();
+            } else {
+                stream.write_all(b"ok\n").unwrap();
+            }
+        }
+    });
+    let session = Session::acquire(&path).unwrap();
+    let mut profile = Profile::default();
+    let base = &mut profile.layers[0].bindings;
+    base.insert("cw".into(), Action::Wheel(1));
+    base.insert("ccw".into(), Action::Wheel(-1));
+    base.insert("tap".into(), Action::Shortcut("Space".into()));
+    base.insert("tap-cw".into(), Action::Workspace(0));
+    base.insert("tap-ccw".into(), Action::Workspace(-1));
+    let mut engine = Engine::new(profile);
+    let mut initial = true;
+    for (at, input, output) in [
+        (0, Input::Turn(1), vec![Action::Wheel(1)]),
+        (10, Input::HeldTurn(1), vec![]),
+        (20, Input::HeldTurn(-1), vec![]),
+        (30, Input::Turn(-1), vec![Action::Wheel(-1)]),
+    ] {
+        let mut sim = Sim {
+            batch: vec![(at, input)],
+            ..Default::default()
+        };
+        let note = pump(&mut sim, &mut engine, at, &session, false, &mut initial).unwrap();
+        assert_eq!(note, None);
+        assert_eq!(sim.output, output);
+    }
+    assert!(engine.tick(1000).is_empty());
+    assert_eq!(request(&path, "done").unwrap(), "ok");
+    server.join().unwrap();
+}
+
+#[test]
 fn lock_during_focus_query_discards_the_entire_batch_including_passthrough() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("comp");

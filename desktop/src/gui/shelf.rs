@@ -130,7 +130,9 @@ fn heading(ui: &mut Ui, r: Rect, e: &mut Editor) {
     text(
         ui,
         area(r, 50., 0., space, 17.),
-        &if rotation(&u) && duplicate(&e.draft.signals, &u).is_some() {
+        &if rotation(&u) && e.dedicated {
+            format!("{name} 레이어 · D100H 전용 모드")
+        } else if rotation(&u) && duplicate(&e.draft.signals, &u).is_some() {
             format!("{name} 레이어 · 중복 신호 통과")
         } else {
             format!("{name} 레이어")
@@ -217,21 +219,36 @@ fn heading(ui: &mut Ui, r: Rect, e: &mut Editor) {
         {
             e.pair();
         }
+    } else if e.dedicated && u == "tap" {
+        let (input, note) = if let Some(dir) = held_turn(&key) {
+            (
+                format!("D100H 전용 · 누른 채 {} · 단일 신호", input_label(dir)),
+                "미지정 시 일반 회전 동작을 실행합니다.",
+            )
+        } else {
+            (
+                "D100H 전용 · 뗄 때 짧은 누름으로 처리".into(),
+                "다이얼 길게 누르기는 확인되지 않았습니다.",
+            )
+        };
+        text(ui, area(line, 0., 0., w, 18.), &input, 12., false, c.dim);
+        text(ui, area(line, 0., 19., w, 18.), note, 12., false, c.dim);
     } else {
         let signals = &e.draft.signals;
         let turn = held_turn(&key);
         let raw = &signals[turn.unwrap_or(&u)];
         let resolved = e.draft.resolve(layer, &key);
-        let conflict = duplicate(signals, &u).is_some()
-            || turn.is_some_and(|dir| duplicate(signals, dir).is_some());
-        let pulse = pulse_button(&e.draft, &key);
+        let conflict = !e.dedicated
+            && (duplicate(signals, &u).is_some()
+                || turn.is_some_and(|dir| duplicate(signals, dir).is_some()));
+        let pulse = !e.dedicated && pulse_button(&e.draft, &key);
         let route = if conflict {
             "중복 신호 통과"
         } else if pulse && (key.ends_with("-long") || turn.is_some()) {
             "즉시 놓음 · 길게 누르기 불가"
         } else if resolved == Action::Ignore {
             "입력 무시"
-        } else if resolved.same_signal(raw) || resolved == Action::Pass {
+        } else if (!e.dedicated && resolved.same_signal(raw)) || resolved == Action::Pass {
             "신호 그대로"
         } else {
             "PC에서 변환"
@@ -239,7 +256,11 @@ fn heading(ui: &mut Ui, r: Rect, e: &mut Editor) {
         text(
             ui,
             area(line, 0., 0., w, 18.),
-            &format!("장치 신호 · {}  →  {route}", signal_label(&e.draft, &key)),
+            &if e.dedicated {
+                format!("D100H 전용 · {}  →  {route}", input_label(&key))
+            } else {
+                format!("장치 신호 · {}  →  {route}", signal_label(&e.draft, &key))
+            },
             12.,
             false,
             if conflict || pulse { c.warn } else { c.dim },

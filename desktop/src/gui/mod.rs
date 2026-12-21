@@ -385,6 +385,7 @@ impl Workbench {
         }
     }
     fn show(&mut self, ui: &mut Ui) {
+        self.editor.dedicated = self.status.ends_with(" · D100H 전용 모드");
         let ctx = ui.ctx().clone();
         let c = colors(ui);
         let w = ui.available_width().max(356.);
