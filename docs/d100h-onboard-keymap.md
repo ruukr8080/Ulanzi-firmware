@@ -1,6 +1,14 @@
 # D100H에 키맵을 저장할 수 있는 범위
 
-2026-12-21 조사. 목표는 Windows에서 한 번 설정한 뒤 D100H를 껐다 켜고 Galaxy에 연결해도 같은 버튼이 같은 신호를 보내는 것이다. 이 기기에서 쓰기나 전원 재연결 시험은 아직 하지 않았다.
+2026-12-21 조사. 목표는 Windows에서 한 번 설정한 뒤 D100H를 껐다 켜고 다른 기기에 연결해도 같은 조작이 같은 신호를 보내는 것이다.
+
+## Fedora에 직접 연결한 결과
+
+Windows에서 내보낸 Studio 프로필의 회전 동작은 `com.ulanzi.ulanzideck.system.hotkey`이며 시계 방향은 마우스 휠 위, 반시계 방향은 마우스 휠 아래였다. D100H의 Bluetooth 2번 슬롯을 Fedora에 직접 연결하자 사용자는 **스크롤 없이 PC 음량만 바뀐다**고 확인했다. 이 연결에서 Studio 프로필의 휠 설정은 적용되지 않았다.
+
+Fedora는 `Ulanzi Dial Keyboard`에 음량 키, `Ulanzi Dial Mouse`에 휠 기능이 있다고 보고했다. 현재 xremap의 D100H 규칙은 미디어 재생만 처리한다. 관찰 시간 동안 회전 이벤트를 직접 포착하지 못해 실제 키코드는 미확인이다.
+
+이 결과는 Studio의 일반 단축키로 지정한 회전에 한정한다. [제조사 답변](https://bbs.ulanzistudio.com/forum.php?mod=viewthread&page=1&tid=159)처럼 Studio가 단축키를 처리하는 방식과 일치한다. 독립 모드로 따로 쓴 설정의 유지 여부, 같은 슬롯에서 Studio 종료 후의 동작, 다른 버튼은 아직 시험하지 않았다.
 
 ## 확인된 범위
 
