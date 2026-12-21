@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Neuzot Dial
+GenericName=D100H Keymap Editor
+GenericName[ko]=D100H 키맵 편집기
+Comment=Assign actions to the dial and buttons on your Ulanzi D100H
+Comment[ko]=Ulanzi D100H의 다이얼과 버튼에 동작을 지정합니다
+Exec=@EXEC@
+Icon=neuzot-dial-desktop
+StartupWMClass=neuzot-dial-desktop
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=Ulanzi;D100H;keymap;shortcuts;buttons;
+Keywords[ko]=다이얼;키맵;단축키;버튼;울란지;Ulanzi;D100H;
