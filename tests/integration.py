@@ -37,12 +37,14 @@ with tempfile.TemporaryDirectory() as tmp:
             "android/ControlPolicy.java", "tests/PolicyProbe.java",
             "android/ProfileStore.java", "tests/ProfileProbe.java",
             "android/KeyRouter.java", "tests/RouterProbe.java",
+            "android/Controller.java", "android/Sender.java", "tests/ControllerProbe.java",
             "android/CandidateSet.java", "android/NetworkVisit.java", "tests/DiscoveryProbe.java",
             "tests/DialProbe.java", "tests/QRProbe.java", "tests/Probe.java"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.DialProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.PolicyProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.ProfileProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.RouterProbe"], check=True)
+    sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.ControllerProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.DiscoveryProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", f"{folder}:.tools/zxing.jar",
             "org.neuzot.dial.QRProbe","192.168.1.7",key], check=True)

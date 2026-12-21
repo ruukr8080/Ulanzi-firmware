@@ -2,7 +2,7 @@ package org.neuzot.dial;
 
 // Main-thread counters for one authenticated session.
 final class TransferStatus {
-    private int received, succeeded, skipped;
+    private int received, succeeded, skipped, failed, unknown;
     private String result = "아직 전송한 동작 없음";
 
     String input(String signal, String slot, int action, boolean repeat) {
@@ -19,14 +19,18 @@ final class TransferStatus {
         } else if (code == 2) {
             result = action + " · 모의 실행";
         } else {
+            failed++;
             result = action + " · PC 실행 실패";
         }
     }
+
+    void uncertain() { unknown++; result="결과 미확인"; }
 
     void skip() { skipped++; }
 
     String summary() {
         return result + "\n전송 성공 누적 " + succeeded + "건"
+            + " · 실패 "+failed+"건 · 미확인 "+unknown+"건"
             + (skipped == 0 ? "" : " · 지연으로 생략 " + skipped + "건");
     }
 

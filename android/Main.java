@@ -34,7 +34,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private Mapping map;
     private SharedPreferences prefs;
     private int learning = -1, count;
-    private volatile Wire wire;
+    private Button retry,allow,reject;
     private Scanner scanner;
     private boolean pendingScan;
 
@@ -158,7 +158,10 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             else requestPermissions(new String[]{android.Manifest.permission.CAMERA},42);
         });
         host=field("PC의 내부 IPv4 주소",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        updateHost=button(page,"기존 키로 주소 확인 후 변경",v->verifyStored(true));
+        updateHost=button(page,"제어 중 · 기존 키로 주소 인증 후 변경",v->{
+            try {RotationService.retry(Wire.address(host.getText().toString().trim()));}
+            catch (Exception error) {network.setText("내부 IPv4 주소를 확인하세요.");}
+        });
         button(page,"새 PC 키 직접 입력",v->{
             EditText secret=new EditText(this);
             secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -173,9 +176,16 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         });
         label("전송 중에는 다른 앱과 잠금 화면에서도 등록한 키로 PC를 조작할 수 있습니다. 종료하려면 전송 중지를 누르세요.",14);
         toggle=button(page,"PC 전송 시작",v->{
-            if (wire!=null || checking!=null) stopSending();
-            else verifyStored(false);
+            if (RotationService.current()!=null || checking!=null) stopSending();
+            else {
+                learning=-1;
+                refresh();
+                if (!RotationService.start()) network.setText("접근성 서비스를 켜고 다이얼과 PC를 등록하세요.");
+            }
         });
+        retry=button(page,"PC 다시 탐색",v->RotationService.retry(null));
+        allow=button(page,"이번 네트워크에서 허용",null);
+        reject=button(page,"거절",null);
         network=label("",15);
         network.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         lockedCounts=label("",15);
@@ -216,13 +226,12 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         },new ProfileKeys());
     }
 
-    private void showProfile() {
+    void showProfile() {
         ProfileStore.Profile p=profiles.selected();
         pc.setText(p==null ? "등록 PC 선택" : p.name+" · "+p.host+" · 변경");
         policy.setText(p==null ? "연결 정책" : "연결 정책 · "+POLICIES[p.policy.ordinal()]);
         policy.setEnabled(p!=null);
         remove.setEnabled(p!=null);
-        updateHost.setEnabled(p!=null && p.policy==ControlPolicy.Policy.AUTO);
         host.setText(p==null ? "" : p.host);
     }
 
@@ -261,27 +270,6 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         });
     }
 
-    private void verifyStored(boolean edit) {
-        ProfileStore.Profile p=profiles.selected();
-        if (p==null || p.policy!=ControlPolicy.Policy.AUTO) {
-            network.setText("자동 연결 PC를 선택하세요.");
-            return;
-        }
-        String target=edit ? host.getText().toString().trim() : p.host;
-        stopSending();
-        try {
-            Wire client=new Wire(Wire.address(target),new ProfileKeys().get(p.id));
-            verify(client,()->{
-                ProfileStore.Profile current=profiles.selected();
-                if (current==null || !p.id.equals(current.id) || p.policy!=current.policy) return;
-                if (edit) {
-                    changeProfile(()->profiles.save(p.id,p.name,target,p.policy));
-                } else if (RotationService.start(client,selected,map)) activate(client);
-                else network.setText("전송 준비 실패 · 회전 진단 접근성 서비스와 장치 연결을 확인하세요.");
-            });
-        } catch (Exception e) {network.setText("내부 IPv4 주소와 등록 키를 확인하세요.");}
-    }
-
     private void verify(Wire client,Runnable success) {
         learning=-1;
         checking=client;
@@ -308,20 +296,36 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         });
     }
 
-    private void activate(Wire client) {
-        wire=client;
-        host.setEnabled(false);
-        toggle.setEnabled(true);
-        toggle.setText("전송 중지");
-        network.setText("PC 인증 완료 · "+client.address.getAddress().getHostAddress());
-        showLocked(RotationService.current());
+    void addressSaveFailed() {
+        Toast.makeText(this,"인증한 주소를 저장하지 못했습니다.",Toast.LENGTH_LONG).show();
     }
 
-    void showLocked(LockedSession session) {
-        if (session!=null && session.client==wire) {
-            lockedCounts.setVisibility(View.VISIBLE);
-            lockedCounts.setText(session.summary());
+    void showControl(Controller.Snapshot state,boolean notifications) {
+        boolean active=state!=null && state.enabled;
+        boolean pending=active && state.token!=0;
+        toggle.setEnabled(checking!=null || active || registration().contains("descriptor"));
+        toggle.setText(checking!=null ? "인증 취소" : active ? "전송 중지" : "PC 전송 시작");
+        updateHost.setEnabled(active && state.canProbe);
+        retry.setEnabled(active && state.canProbe);
+        allow.setVisibility(pending ? View.VISIBLE : View.GONE);
+        reject.setVisibility(pending ? View.VISIBLE : View.GONE);
+        if (pending) {
+            allow.setOnClickListener(v->RotationService.answer(state,true));
+            reject.setOnClickListener(v->RotationService.answer(state,false));
         }
+        if (!active) {
+            if (lockedCounts.getVisibility()==View.VISIBLE) network.setText("제어 중지");
+            lockedCounts.setVisibility(View.GONE);
+            return;
+        }
+        learning=-1;
+        network.setText(state.approval+" · "+state.discovery+
+            (pending && !notifications ? "\n알림 꺼짐 · 여기에서 승인하세요." : ""));
+        lockedCounts.setVisibility(View.VISIBLE);
+        String auth=state.lastAuth<0 ? "인증 기록 없음" : "최근 인증 "+
+            android.text.format.DateFormat.getTimeFormat(this).format(new Date(System.currentTimeMillis()
+                -(android.os.SystemClock.elapsedRealtime()-state.lastAuth)));
+        lockedCounts.setText(state.device+" · "+state.path+" · "+auth+"\n"+state.result);
     }
 
     private SharedPreferences registration() {
@@ -391,20 +395,26 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         picker.setNegativeButton("취소",null).show();
     }
 
+    static SharedPreferences mappingPrefs(Context context,String descriptor) {
+        return context.getSharedPreferences("dial-"+UUID.nameUUIDFromBytes(
+            descriptor.getBytes(java.nio.charset.StandardCharsets.UTF_8)),MODE_PRIVATE);
+    }
+
+    static Mapping mapping(SharedPreferences prefs) {
+        Mapping map=new Mapping();
+        if (prefs!=null) for (int i=0;i<10;i++) {
+            map.signals[i]=prefs.getString("s"+i,null);
+            map.actions[i]=prefs.getInt("a"+i,map.actions[i]);
+        }
+        return map;
+    }
+
     private void select(InputDevice d) {
-        if (wire==null) stopSending();
         selected=d;
         count=0;
         learning=-1;
-        map=new Mapping();
-        prefs=null;
-        if (d!=null) {
-            prefs=getSharedPreferences("dial-"+UUID.nameUUIDFromBytes(d.getDescriptor().getBytes(java.nio.charset.StandardCharsets.UTF_8)),0);
-            for (int i=0;i<10;i++) {
-                map.signals[i]=prefs.getString("s"+i,null);
-                map.actions[i]=prefs.getInt("a"+i,map.actions[i]);
-            }
-        }
+        prefs=d==null ? null : mappingPrefs(this,d.getDescriptor());
+        map=mapping(prefs);
         device.setText(d==null?"외부 장치 선택":d.getName()+"  #"+d.getId()+" · 변경");
         last.setText(d==null?"D100H를 선택하세요.":"선택한 장치에서 입력을 기다리는 중");
         refresh();
@@ -413,7 +423,6 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private void refresh() {
         if (resumed) RotationService.attach(this);
         moveMute.setVisibility(map.misplacedMute()?View.VISIBLE:View.GONE);
-        toggle.setEnabled(checking!=null || wire!=null || selected!=null);
         for (int i=0;i<10;i++) {
             slots[i].setEnabled(selected!=null);
             choices[i].setEnabled(selected!=null);
@@ -425,14 +434,10 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private void stopSending() {
         if (checking!=null) checking.cancel();
         checking=null;
-        Wire old=wire;
-        wire=null;
-        if (old!=null) old.cancel();
-        RotationService.stop(old);
+        RotationService.stop();
         lockedCounts.setVisibility(View.GONE);
         worker.getQueue().clear();
         host.setEnabled(true);
-        toggle.setEnabled(checking!=null || wire!=null || selected!=null);
         toggle.setText("PC 전송 시작");
         network.setText("진단만 사용 중");
     }
@@ -450,10 +455,6 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     void rotationStatus(boolean connected, boolean active) {
-        if (!connected && wire!=null) {
-            stopSending();
-            network.setText("접근성 연결이 끊겨 전송을 중지했습니다.");
-        }
         rotation.setText(!connected ? "회전 진단 켜기 · 접근성 설정" :
             active ? "회전 진단 · 필터 요청 중" : "회전 진단 연결됨 · 장치 선택 대기");
     }
@@ -499,12 +500,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
                         input(signal,MotionEvent.axisToString(axis),false);
                         return true;
                     }
-                    LockedSession session=RotationService.current();
-                    if (resumed && hasWindowFocus() && session!=null && session.client==wire) {
-                        int action=session.router.axis(signal);
-                        if (action>0) session.send(action);
-                        if (action!=0) return true;
-                    }
+                    if (resumed && hasWindowFocus() &&
+                        RotationService.axis(selected.getDescriptor(),signal)) return true;
                     break;
                 }
             }
@@ -538,17 +535,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         showProfile();
         manager.registerInputDeviceListener(this,null);
         resolveDial();
-        LockedSession session=RotationService.current();
-        if (session!=null && wire!=session.client) {
-            learning=-1;
-            host.setText(session.client.address.getAddress().getHostAddress());
-            activate(session.client);
-        } else if (session==null && wire!=null) {
-            stopSending();
-            network.setText("장치 또는 접근성 연결이 끊겨 전송을 중지했습니다.");
-        }
         RotationService.attach(this);
-        showLocked(session);
         if (pendingScan) openScanner();
     }
 
@@ -559,13 +546,11 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         if (scanner!=null) {scanner.dismiss();scanner=null;}
         RotationService.detach(this);
         manager.unregisterInputDeviceListener(this);
-        LockedSession session=RotationService.current();
-        if (session==null || session.client!=wire) select(null);
+        learning=-1;
         super.onPause();
     }
 
     @Override protected void onDestroy() {
-        wire=null;
         worker.shutdownNow();
         super.onDestroy();
     }

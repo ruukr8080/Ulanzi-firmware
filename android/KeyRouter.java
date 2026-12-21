@@ -31,6 +31,7 @@ final class KeyRouter {
     private final ControlPolicy policy;
     private final Runnable prompt;
     private int resolved;
+    private boolean passed;
     private long epoch;
 
     KeyRouter(Mapping map,ControlPolicy policy,Runnable prompt) {
@@ -39,7 +40,10 @@ final class KeyRouter {
         this.prompt=prompt;
     }
 
+    boolean passed() { return passed; }
+
     void reset() { keys.reset(); }
+    void blockRepeats() { keys.blockRepeats(); }
 
     void removed(int id) {
         if (resolved==id) resolve(0);
@@ -51,6 +55,7 @@ final class KeyRouter {
     }
 
     int route(int deviceId,int code,int scan,int mods,boolean down,boolean repeat) {
+        passed=false;
         if (resolved<=0 || deviceId!=resolved) return 0;
         if (epoch!=policy.epoch()) {
             keys.blockRepeats();
@@ -70,13 +75,14 @@ final class KeyRouter {
 
     // Activity already checked the scroll event against the current registration.
     int axis(String signal) {
+        passed=false;
         return decide(keys.action(signal));
     }
 
     private int decide(int action) {
         if (action==0) return 0;
         switch (policy.input()) {
-            case PASS: return 0;
+            case PASS: passed=true; return 0;
             case SEND: return action;
             case PROMPT: prompt.run(); return -1;
             default: return -1;
