@@ -73,8 +73,11 @@ pub fn choices(group: usize, p: &Profile) -> Vec<Pick> {
     .map(Pick::Direct)
     .collect();
     if group == 5 {
-        list.extend((0..p.layers.len()).map(|i| Pick::Held(Some(i))));
         list.push(Pick::Held(None));
+        if p.active != 0 {
+            list.push(Pick::InheritHeld);
+        }
+        list.extend((0..p.layers.len()).map(|i| Pick::Held(Some(i))));
     }
     if group == 6 && p.active != 0 {
         list.push(Pick::Inherit);
@@ -236,21 +239,31 @@ fn heading(ui: &mut Ui, r: Rect, e: &mut Editor) {
         } else {
             "PC에서 변환"
         };
-        let held = e
-            .draft
-            .momentary(layer, &u)
-            .map(|i| format!(" · 누르는 동안 {}", e.draft.layers[i].name))
-            .unwrap_or_default();
         text(
             ui,
-            line,
-            &format!(
-                "장치 신호 · {}  →  {route}{held}",
-                signal_label(&e.draft, &key)
-            ),
+            area(line, 0., 0., w, 18.),
+            &format!("장치 신호 · {}  →  {route}", signal_label(&e.draft, &key)),
             12.,
             false,
             if conflict || pulse { c.warn } else { c.dim },
+        );
+        let target = e
+            .draft
+            .momentary(layer, &u)
+            .map(|i| e.draft.layers[i].name.as_str())
+            .unwrap_or("없음");
+        let source = match Pick::held(&e.draft, layer, &u) {
+            Pick::InheritHeld => "기본값 상속",
+            Pick::Held(None) => "해제",
+            _ => "직접 지정",
+        };
+        text(
+            ui,
+            area(line, 0., 19., w, 18.),
+            &format!("임시 레이어 · {source} · {target}"),
+            12.,
+            false,
+            c.dim,
         );
     }
 }
@@ -276,10 +289,10 @@ fn tile(ui: &mut Ui, r: Rect, e: &mut Editor, pick: Pick) {
                 own.bindings.get(&k).is_some_and(|b| b.same_signal(a)),
             )
         }
-        Pick::Held(i) => (
+        Pick::Held(_) | Pick::InheritHeld => (
             "layers",
             c.pink,
-            i.is_some() && own.momentary.get(&k) == i.as_ref(),
+            pick.accepts(l, &k) && Pick::held(&e.draft, l, &k) == pick,
         ),
         Pick::Inherit => ("layers", c.dim, !own.bindings.contains_key(&k)),
     };

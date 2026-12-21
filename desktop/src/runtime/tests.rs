@@ -141,6 +141,144 @@ impl Source for Sim {
         Ok(())
     }
 }
+
+fn accept(listener: &UnixListener, command: &str) -> UnixStream {
+    let (peer, _) = listener.accept().unwrap();
+    let mut request = String::new();
+    BufReader::new(&peer).read_line(&mut request).unwrap();
+    assert_eq!(request, command);
+    peer
+}
+
+fn with_session(app: &'static str, test: impl FnOnce(&Session<'_>)) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("comp");
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = thread::spawn(move || {
+        let mut peer = accept(&listener, "hold-unlocked\n");
+        peer.write_all(b"ok\n").unwrap();
+        let mut focus = accept(&listener, "focused\n");
+        writeln!(focus, "{{\"app_id\":\"{app}\"}}").unwrap();
+        peer
+    });
+    let session = Session::acquire(&path).unwrap();
+    test(&session);
+    server.join().unwrap();
+}
+
+#[test]
+fn invalid_session_replies_are_not_unlocks() {
+    for reply in [b"no\n".as_slice(), b"ok\nextra", b"ok\r\n"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("comp");
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = thread::spawn(move || {
+            let mut peer = accept(&listener, "hold-unlocked\n");
+            peer.write_all(reply).unwrap();
+            peer
+        });
+        assert!(Session::acquire(&path).is_err());
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn revocation_blocks_every_kind_of_output() {
+    let (unlocked, peer) = UnixStream::pair().unwrap();
+    unlocked.set_nonblocking(true).unwrap();
+    let session = Session {
+        socket: Path::new("/unused"),
+        unlocked,
+    };
+    session.check().unwrap();
+    drop(peer);
+    let mut sim = Sim::default();
+    for action in [
+        Action::Wheel(1),
+        Action::Window(Window::Maximize),
+        Action::Launch("/no/such/file".into()),
+    ] {
+        let mut note = None;
+        assert!(dispatch(&mut sim, vec![action], &session, &mut note).is_err());
+        assert!(note.is_none());
+    }
+    assert!(sim.output.is_empty());
+}
+
+#[test]
+fn lock_during_focus_query_discards_the_entire_batch_including_passthrough() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("comp");
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = thread::spawn(move || {
+        let mut peer = accept(&listener, "hold-unlocked\n");
+        peer.write_all(b"ok\n").unwrap();
+        let mut focus = accept(&listener, "focused\n");
+        drop(peer);
+        focus.write_all(b"{\"app_id\":\"firefox\"}\n").unwrap();
+    });
+    let session = Session::acquire(&path).unwrap();
+    let mut profile = Profile::default();
+    profile.layers[1]
+        .bindings
+        .insert("b3".into(), Action::TogglePin);
+    let mut engine = Engine::new(profile);
+    let mut sim = Sim {
+        batch: vec![(0, Input::Down("b3".into()))],
+        raw_after: true,
+        ..Default::default()
+    };
+    assert!(pump(&mut sim, &mut engine, 5, &session, false, &mut false).is_err());
+    server.join().unwrap();
+    assert!(sim.output.is_empty());
+    assert!(!engine.pinned());
+}
+
+#[test]
+fn idle_polls_wait_for_the_long_press_deadline_before_querying_focus() {
+    let mut p = Profile::default();
+    p.layers[1]
+        .bindings
+        .insert("b2-long".into(), Action::Shortcut("Ctrl+V".into()));
+    let mut engine = Engine::new(p);
+    engine.focus("firefox");
+    engine.feed(Input::Down("b2".into()), 0);
+    with_session("code", |session| {
+        for now in [5, 100, 499, 500] {
+            let mut sim = Sim::default();
+            pump(&mut sim, &mut engine, now, session, false, &mut false).unwrap();
+            assert!(sim.output.is_empty());
+            assert_eq!(engine.active(), if now == 500 { 2 } else { 1 });
+        }
+    });
+}
+
+#[test]
+fn fresh_focus_is_required_before_a_batch_or_a_due_timer() {
+    let mut p = Profile::default();
+    p.layers[1].bindings.insert("b2-dbl".into(), Action::Ignore);
+    for batch in [vec![], vec![(20, Input::Turn(1))]] {
+        let mut sim = Sim {
+            batch,
+            ..Default::default()
+        };
+        let mut engine = Engine::new(p.clone());
+        engine.focus("firefox");
+        engine.feed(Input::Down("b2".into()), 0);
+        engine.feed(Input::Up("b2".into()), 10);
+        let now = if sim.batch.is_empty() { 310 } else { 20 };
+        with_session("code", |session| {
+            pump(&mut sim, &mut engine, now, session, false, &mut false).unwrap();
+            assert_eq!(engine.active(), 2);
+        });
+        if now == 310 {
+            assert!(sim.output.is_empty());
+        } else {
+            assert_eq!(sim.output, [Action::Shortcut("Ctrl+Y".into())]);
+        }
+    }
+}
+
 #[test]
 fn output_is_remapped_once_and_disconnection_cancels_timers() {
     use crate::model::Input;
@@ -156,10 +294,11 @@ fn output_is_remapped_once_and_disconnection_cancels_timers() {
         ],
         ..Default::default()
     };
-    let path = Path::new("/no-such-socket");
-    pump(&mut sim, &mut engine, 0, path).unwrap();
-    assert_eq!(sim.output, [Action::Wheel(1)]);
-    assert!(pump(&mut sim, &mut engine, 1000, path).is_err());
+    with_session("firefox", |session| {
+        pump(&mut sim, &mut engine, 0, session, false, &mut false).unwrap();
+        assert_eq!(sim.output, [Action::Wheel(1)]);
+        assert!(pump(&mut sim, &mut engine, 1000, session, false, &mut false).is_err());
+    });
     assert_eq!(sim.output, [Action::Wheel(1)]);
     assert!(engine.tick(1100).is_empty());
 }
@@ -174,10 +313,12 @@ fn missing_local_app_is_reported_without_losing_input() {
         batch: vec![(0, Input::Down("tap".into()))],
         ..Default::default()
     };
-    let note = pump(&mut sim, &mut engine, 0, Path::new("/unused"))
-        .unwrap()
-        .unwrap();
-    assert!(note.contains("실행"));
+    with_session("firefox", |session| {
+        let note = pump(&mut sim, &mut engine, 0, session, false, &mut false)
+            .unwrap()
+            .unwrap();
+        assert!(note.contains("실행"));
+    });
     assert!(sim.output.is_empty());
 }
 
@@ -214,7 +355,9 @@ fn delayed_reports_keep_their_press_duration() {
         ],
         ..Default::default()
     };
-    pump(&mut sim, &mut engine, 580, Path::new("/no-such-socket")).unwrap();
+    with_session("firefox", |session| {
+        pump(&mut sim, &mut engine, 580, session, false, &mut false).unwrap();
+    });
     assert_eq!(sim.output, [Action::Wheel(1)]);
 }
 
@@ -290,7 +433,9 @@ fn unrecognized_keys_follow_the_preceding_mapped_key() {
         raw_after: true,
         ..Default::default()
     };
-    pump(&mut sim, &mut engine, 8, Path::new("/no-such-socket")).unwrap();
+    with_session("firefox", |session| {
+        pump(&mut sim, &mut engine, 8, session, false, &mut false).unwrap();
+    });
     assert_eq!(sim.output, [Action::Shortcut("Enter".into()), Action::Pass]);
 }
 

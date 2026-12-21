@@ -168,6 +168,35 @@ impl Drop for Process {
 }
 
 #[test]
+fn daemon_waits_for_an_unlocked_session_before_looking_for_the_dial() {
+    use std::os::unix::net::UnixListener;
+    let sandbox = Sandbox::new();
+    sandbox.select_missing();
+    let socket = sandbox.0.path().join("run/neuzot-comp.sock");
+    let listener = UnixListener::bind(socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut daemon = Process::spawn(&mut sandbox.command("--daemon"));
+    sandbox.wait_for(&mut daemon, "연결 대기");
+    let (mut peer, _) = listener.accept().expect("session check before capture");
+    let mut request = String::new();
+    std::io::Read::read_to_string(&mut peer, &mut request).unwrap();
+    assert_eq!(request, "hold-unlocked\n");
+    assert!(sandbox.status().contains("잠금"));
+
+    listener.set_nonblocking(false).unwrap();
+    let unlocked = thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        let mut line = [0; 14];
+        std::io::Read::read_exact(&mut peer, &mut line).unwrap();
+        assert_eq!(&line, b"hold-unlocked\n");
+        peer.write_all(b"ok\n").unwrap();
+        peer
+    });
+    sandbox.wait_for(&mut daemon, "Bluetooth 연결 대기");
+    unlocked.join().unwrap();
+}
+
+#[test]
 fn missing_dial_has_one_owner_and_stop_reloads_without_a_service() {
     let sandbox = Sandbox::new();
     let mut expected = sandbox.select_missing();
@@ -304,7 +333,7 @@ fn held_turn_beats_long_while_a_different_button_waits_for_double() {
     assert_eq!(e.feed(Turn(1), 10), [Action::Media(Media::Up)]);
     e.focus("code");
     assert!(e.tick(304).is_empty());
-    assert_eq!(e.tick(305), [Action::Shortcut("Ctrl+C".into())]);
+    assert!(e.tick(305).is_empty());
     assert!(e.tick(510).is_empty());
     assert_eq!(e.feed(Turn(-1), 511), [Action::Wheel(-1)]);
     assert!(e.feed(Up("tap".into()), 512).is_empty());

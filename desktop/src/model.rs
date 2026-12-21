@@ -1,7 +1,10 @@
 //! Shared language for the editor, Studio converter and the device owner.
 use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 pub const CONTROLS: [&str; 10] = ["cw", "ccw", "tap", "b1", "b2", "b3", "b4", "b5", "b6", "b7"];
 
@@ -55,6 +58,8 @@ pub struct Layer {
     pub apps: Vec<String>,
     pub bindings: BTreeMap<String, Action>,
     pub momentary: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub disabled_momentary: BTreeSet<String>,
 }
 impl Layer {
     pub fn new(name: &str) -> Self {
@@ -192,8 +197,11 @@ impl Profile {
         self.binding(l, k).cloned().unwrap_or(Action::Pass)
     }
     pub fn momentary(&self, l: usize, k: &str) -> Option<usize> {
-        self.layers
-            .get(l)?
+        let layer = self.layers.get(l)?;
+        if layer.disabled_momentary.contains(k) {
+            return None;
+        }
+        layer
             .momentary
             .get(k)
             .or_else(|| self.layers.first()?.momentary.get(k))
@@ -235,7 +243,7 @@ impl Profile {
             a.validate(n)?;
         }
         let mut ids = std::collections::HashSet::new();
-        for layer in &self.layers {
+        for (index, layer) in self.layers.iter().enumerate() {
             ensure!(
                 !layer.name.trim().is_empty() && layer.name.len() <= 256,
                 "레이어 이름을 확인하세요"
@@ -257,6 +265,14 @@ impl Profile {
                 ensure!(
                     CONTROLS[2..].contains(&k.as_str()) && target < n,
                     "임시 레이어를 확인하세요"
+                );
+            }
+            for k in &layer.disabled_momentary {
+                ensure!(
+                    index != 0
+                        && CONTROLS[2..].contains(&k.as_str())
+                        && !layer.momentary.contains_key(k),
+                    "임시 레이어 해제 설정을 확인하세요"
                 );
             }
         }

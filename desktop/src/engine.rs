@@ -39,8 +39,12 @@ impl Press {
         self.momentary.is_some() || self.turns.iter().any(Option::is_some)
     }
 
+    fn long_due(&self, now: u64) -> bool {
+        now >= self.long_at && self.long.is_some() && !matches!(self.tap, Tap::Consumed)
+    }
+
     fn take_long(&mut self, now: u64) -> Option<Action> {
-        if now < self.long_at || matches!(self.tap, Tap::Consumed) {
+        if !self.long_due(now) {
             return None;
         }
         let action = self.long.take()?;
@@ -87,7 +91,20 @@ impl Engine {
 
     /// At daemon startup match the current app without waiting for a switch.
     pub fn sync_focus(&mut self, app: &str) {
-        self.focused = Some(app.trim().into());
+        let app = app.trim();
+        if self
+            .focused
+            .as_ref()
+            .is_some_and(|old| !old.eq_ignore_ascii_case(app))
+        {
+            // Held modifiers still apply until release, but a tap or long press
+            // started in another app must never be delivered to this one.
+            self.pending.clear();
+            for press in &mut self.held {
+                press.tap = Tap::Consumed;
+            }
+        }
+        self.focused = Some(app.into());
         self.follow_app();
     }
 
@@ -120,6 +137,11 @@ impl Engine {
             _ => {}
         }
         out
+    }
+
+    pub(crate) fn timer_due(&self, now: u64) -> bool {
+        self.pending.iter().any(|p| now >= p.due)
+            || self.held.iter().any(|p| !p.can_modify() && p.long_due(now))
     }
 
     pub fn tick(&mut self, now: u64) -> Vec<Action> {

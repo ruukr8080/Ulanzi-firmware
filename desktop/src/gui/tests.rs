@@ -46,6 +46,42 @@ fn pair_assign_inherit_undo_and_trial_are_independent() {
 }
 
 #[test]
+fn disabling_a_momentary_layer_overrides_an_inherited_target() {
+    let mut e = Editor::new(Profile::default());
+    e.assign(0, "b1", Pick::Held(Some(3)));
+    e.assign(1, "b1", Pick::Held(None));
+    assert_eq!(e.draft.momentary(1, "b1"), None);
+    assert_eq!(e.draft.momentary(2, "b1"), Some(3));
+    assert_eq!(
+        simulate(&mut e, "b1", "firefox"),
+        [Action::Shortcut("Ctrl+C".into())]
+    );
+    e.undo();
+    assert_eq!(e.draft.momentary(1, "b1"), Some(3));
+}
+
+#[test]
+fn momentary_choices_can_restore_inheritance_or_assign_a_new_target() {
+    let mut e = Editor::new(Profile::default());
+    e.assign(0, "b1", Pick::Held(Some(3)));
+    assert!(!super::shelf::choices(5, &e.draft).contains(&Pick::InheritHeld));
+    e.assign(1, "b1", Pick::Held(None));
+    assert_eq!(Pick::held(&e.draft, 1, "b1"), Pick::Held(None));
+    assert!(super::shelf::choices(5, &e.draft).contains(&Pick::InheritHeld));
+    e.assign(1, "b1", Pick::InheritHeld);
+    assert_eq!(Pick::held(&e.draft, 1, "b1"), Pick::InheritHeld);
+    assert_eq!(e.draft.momentary(1, "b1"), Some(3));
+    e.assign(1, "b1", Pick::Held(None));
+    e.assign(1, "b1", Pick::Held(Some(2)));
+    e.draft.validate().unwrap();
+    assert_eq!(e.draft.momentary(1, "b1"), Some(2));
+    assert_eq!(
+        simulate(&mut e, "b1-cw", "firefox"),
+        [Action::Shortcut("Ctrl+Y".into())]
+    );
+}
+
+#[test]
 fn studio_conflicts_require_an_explicit_choice_and_skip_unselected_bindings() {
     let row = |k: &str, a| Row {
         key: Some(k.to_owned()),

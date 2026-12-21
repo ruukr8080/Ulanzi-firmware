@@ -51,6 +51,10 @@ impl Workbench {
     fn preview(mut self, ctx: &Context) -> Self {
         match std::env::var("DIAL_VIEW").as_deref() {
             Ok("matrix") => self.editor.selected.matrix = true,
+            Ok("layers") => {
+                self.editor.select(self.editor.draft.active, "b1");
+                self.group = 5;
+            }
             Ok("light") => ctx.set_theme(Theme::Light),
             Ok("trial") => self.pane = Some(Pane::trial(&self.editor)),
             Ok("shortcut") => self.pane = Some(Pane::shortcut()),

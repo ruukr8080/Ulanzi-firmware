@@ -225,6 +225,51 @@ fn pass_and_unmapped_signals_emit_original_only_and_ignore_emits_nothing() {
 }
 
 #[test]
+fn app_switch_cancels_pending_paste_even_with_a_pinned_layer() {
+    let mut p = Profile {
+        pinned: true,
+        ..Profile::default()
+    };
+    p.layers[1].bindings.insert("b2-dbl".into(), Ignore);
+    let mut engine = Engine::new(p);
+    engine.focus("firefox");
+    engine.feed(Down("b2".into()), 0);
+    engine.feed(Up("b2".into()), 10);
+    engine.focus("");
+    engine.focus("code");
+    assert!(engine.tick(310).is_empty());
+    assert_eq!(engine.active(), 1);
+    engine.feed(Down("b2".into()), 330);
+    engine.feed(Up("b2".into()), 340);
+    engine.focus("");
+    engine.focus("CODE");
+    assert_eq!(engine.tick(640), [Shortcut("Ctrl+V".into())]);
+}
+
+#[test]
+fn app_switch_consumes_held_taps_and_long_presses_but_keeps_the_modifier_until_release() {
+    let mut p = profile();
+    p.layers[0]
+        .bindings
+        .insert("b1-long".into(), Shortcut("Tab".into()));
+    p.layers[0].bindings.insert("b2-dbl".into(), Ignore);
+    p.layers[0].momentary.insert("tap".into(), 2);
+    let mut engine = Engine::new(p);
+    engine.sync_focus("browser");
+    engine.feed(Down("b1".into()), 0);
+    engine.feed(Down("b2".into()), 1);
+    engine.feed(Down("tap".into()), 2);
+    engine.focus("editor");
+    assert_eq!(engine.active(), 2);
+    assert!(engine.tick(500).is_empty());
+    assert!(engine.feed(Up("tap".into()), 501).is_empty());
+    assert_eq!(engine.active(), 3);
+    assert!(engine.feed(Up("b1".into()), 502).is_empty());
+    assert!(engine.feed(Up("b2".into()), 503).is_empty());
+    assert!(engine.tick(803).is_empty());
+}
+
+#[test]
 fn transient_focus_gap_between_browser_windows_preserves_manual_layer() {
     let mut p = profile();
     p.active = 2;

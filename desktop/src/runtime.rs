@@ -37,7 +37,7 @@ fn ipc_command(action: &Action) -> Option<String> {
     })
 }
 
-fn request(path: &Path, cmd: &str) -> Result<String> {
+fn connect(path: &Path) -> Result<UnixStream> {
     use socket2::{Domain, SockAddr, Socket, Type};
     // A full AF_UNIX accept queue can block connect itself. The read and
     // write timeouts below take effect only after connecting.
@@ -47,10 +47,52 @@ fn request(path: &Path, cmd: &str) -> Result<String> {
         .connect(&SockAddr::unix(path)?)
         .context("Neuzot 연결 실패")?;
     socket.set_nonblocking(false)?;
-    let mut stream = UnixStream::from(std::os::fd::OwnedFd::from(socket));
+    let stream = UnixStream::from(std::os::fd::OwnedFd::from(socket));
     let timeout = Some(Duration::from_millis(60));
     stream.set_write_timeout(timeout)?;
     stream.set_read_timeout(timeout)?;
+    Ok(stream)
+}
+
+const SESSION_WAIT: &str = "Neuzot 화면 잠금 해제를 확인할 수 없습니다";
+
+// The compositor closes this socket on lock. Unlocking requires a new session.
+struct Session<'a> {
+    socket: &'a Path,
+    unlocked: UnixStream,
+}
+
+impl<'a> Session<'a> {
+    fn acquire(socket: &'a Path) -> Result<Self> {
+        let mut unlocked = connect(socket)?;
+        unlocked.write_all(b"hold-unlocked\n")?;
+        let mut reply = [0; 3];
+        unlocked.read_exact(&mut reply)?;
+        ensure!(&reply == b"ok\n", "Neuzot 세션 확인 실패");
+        unlocked.set_nonblocking(true)?;
+        let session = Self { socket, unlocked };
+        session.check()?;
+        Ok(session)
+    }
+
+    fn check(&self) -> Result<()> {
+        ensure!(
+            (&self.unlocked)
+                .read(&mut [0])
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
+            "화면 잠금 또는 Neuzot 연결 종료"
+        );
+        Ok(())
+    }
+}
+
+pub fn check_session() -> Result<()> {
+    Session::acquire(&socket_path()?).context(SESSION_WAIT)?;
+    Ok(())
+}
+
+fn request(path: &Path, cmd: &str) -> Result<String> {
+    let mut stream = connect(path)?;
     writeln!(stream, "{cmd}")?;
     let mut line = String::new();
     BufReader::new(stream.take(65536)).read_line(&mut line)?;
@@ -147,34 +189,49 @@ fn pump(
     source: &mut impl Source,
     engine: &mut Engine,
     now: u64,
-    socket: &Path,
+    session: &Session<'_>,
+    refresh: bool,
+    initial: &mut bool,
 ) -> Result<Option<String>> {
+    session.check()?;
     let events = source.poll(now).inspect_err(|_| engine.disconnect())?;
+    if refresh || !events.is_empty() || engine.timer_due(now) {
+        let app = focused(session.socket).context("포커스 앱 확인 실패")?;
+        // A lock during the IPC round trip must also cancel internal layer changes.
+        session.check()?;
+        if std::mem::take(initial) {
+            engine.sync_focus(&app);
+        } else {
+            engine.focus(&app);
+        }
+    }
     let mut note = None;
     for (at, input) in events {
         let actions = match input {
             Event::Mapped(i) => engine.feed(i, at),
             Event::Pass(event) => {
-                dispatch(source, engine.tick(at), socket, &mut note)?;
+                dispatch(source, engine.tick(at), session, &mut note)?;
+                session.check()?;
                 source.forward(event)?;
                 continue;
             }
         };
-        dispatch(source, actions, socket, &mut note)?;
+        dispatch(source, actions, session, &mut note)?;
     }
-    dispatch(source, engine.tick(now), socket, &mut note)?;
+    dispatch(source, engine.tick(now), session, &mut note)?;
     Ok(note)
 }
 
 fn dispatch(
     source: &mut impl Source,
     actions: Vec<Action>,
-    socket: &Path,
+    session: &Session<'_>,
     note: &mut Option<String>,
 ) -> Result<()> {
     for action in actions {
+        session.check()?;
         let result = if let Some(command) = ipc_command(&action) {
-            request(socket, &command).and_then(|reply| {
+            request(session.socket, &command).and_then(|reply| {
                 ensure!(reply == "ok", "Neuzot 명령 거부");
                 Ok(())
             })
@@ -216,40 +273,28 @@ fn serve<S: Source>(
     initial: &mut bool,
 ) -> Result<()> {
     let socket = socket_path()?;
+    let session = Session::acquire(&socket).context(SESSION_WAIT)?;
     let mut source = S::open(profile)?;
     let origin = Instant::now();
     let mut last = String::new();
     let mut check = 0;
-    let mut focus_ok = true;
     let mut alert = None;
     loop {
         let now = origin.elapsed().as_millis() as u64;
-        if now >= check {
+        let refresh = now >= check;
+        if refresh {
             if changed() {
                 return Ok(());
             }
-            match focused(&socket) {
-                Ok(app) => {
-                    focus_ok = true;
-                    if std::mem::take(initial) {
-                        engine.sync_focus(&app)
-                    } else {
-                        engine.focus(&app)
-                    }
-                }
-                Err(_) => focus_ok = false,
-            }
             check = now + 160;
         }
-        let now = origin.elapsed().as_millis() as u64;
-        if let Some(error) = pump(&mut source, engine, now, &socket)? {
+        if let Some(error) = pump(&mut source, engine, now, &session, refresh, initial)? {
             alert = Some((now + 4000, error));
         }
         let layer = &profile.layers[engine.active()].name;
         let pin = if engine.pinned() { " · 고정" } else { "" };
         let text = match &alert {
             Some((until, note)) if now < *until => note.clone(),
-            _ if !focus_ok => format!("PC 적용 중 · {layer}{pin} · 자동 전환 대기"),
             _ => format!("PC 적용 중 · {layer}{pin}"),
         };
         if last != text {
@@ -282,6 +327,7 @@ fn run_owner<S: Source>() -> Result<()> {
                 return Ok(false);
             }
             if let Err(e) = serve::<S>(&p, &mut lock, engine, changed, &mut first) {
+                engine.disconnect();
                 write_status(&mut lock, &format!("연결 대기 · {e}"))?;
                 for _ in 0..10 {
                     if changed() {

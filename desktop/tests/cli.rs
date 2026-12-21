@@ -29,3 +29,34 @@ fn bad_profiles_cannot_be_applied_or_replaced_by_default() {
         assert_eq!(fs::read(&path).unwrap(), b"broken");
     }
 }
+
+#[test]
+fn ipc_check_does_not_report_ready_or_query_focus_when_locked() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::{UnixListener, UnixStream},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("mock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let compositor = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        // The real compositor can return a valid app ID even during lock.
+        if line == "focused\n" {
+            stream.write_all(b"{\"app_id\":\"example\"}\n").unwrap();
+        }
+        line
+    });
+    let result = isolated(&temp)
+        .env("NEUZOT_COMP_SOCK", &path)
+        .arg("--check-ipc")
+        .output()
+        .unwrap();
+    // If the CLI exited before opening IPC, unblock accept and fail the assertion.
+    drop(UnixStream::connect(&path));
+    assert_eq!(compositor.join().unwrap(), "hold-unlocked\n");
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+}

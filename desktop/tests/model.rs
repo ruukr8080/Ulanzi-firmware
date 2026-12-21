@@ -15,6 +15,30 @@ fn inheritance_is_not_copying() {
     assert_eq!(p.resolve(1, "b1"), Action::Ignore);
 }
 #[test]
+fn disabled_momentary_overrides_legacy_targets_and_rejects_conflicts() {
+    let mut p = Profile::default();
+    p.layers[0].momentary.insert("b1".into(), 2);
+    let mut json = serde_json::to_value(p).unwrap();
+    assert!(json["layers"][1].get("disabled_momentary").is_none());
+    json["layers"][1]["disabled_momentary"] = serde_json::json!(["b1"]);
+    let mut loaded: Profile = serde_json::from_value(json).unwrap();
+    loaded.validate().unwrap();
+    assert_eq!(loaded.momentary(1, "b1"), None);
+    assert_eq!(loaded.momentary(2, "b1"), Some(2));
+    assert_eq!(
+        serde_json::to_value(&loaded).unwrap()["layers"][1]["disabled_momentary"],
+        serde_json::json!(["b1"])
+    );
+    for (layer, key) in [(0, "b2"), (1, "cw"), (1, "b1-long")] {
+        let mut invalid = loaded.clone();
+        invalid.layers[layer].disabled_momentary.insert(key.into());
+        assert!(invalid.validate().is_err());
+    }
+    loaded.layers[1].momentary.insert("b1".into(), 3);
+    assert!(loaded.validate().is_err());
+}
+
+#[test]
 fn invalid_inputs_and_targets_are_rejected() {
     let mut p = Profile::default();
     p.validate().unwrap();

@@ -37,12 +37,23 @@ pub enum Pick {
     Inherit,
     Direct(Action),
     Held(Option<usize>),
+    InheritHeld,
 }
 impl Pick {
+    pub fn held(p: &Profile, l: usize, k: &str) -> Self {
+        let layer = &p.layers[l];
+        match layer.momentary.get(k) {
+            Some(&i) => Self::Held(Some(i)),
+            None if l == 0 || layer.disabled_momentary.contains(k) => Self::Held(None),
+            None => Self::InheritHeld,
+        }
+    }
+
     pub fn accepts(&self, l: usize, k: &str) -> bool {
         match self {
             Self::Inherit => l != 0 || k.contains('-'),
             Self::Held(_) => CONTROLS[2..].contains(&k),
+            Self::InheritHeld => l != 0 && CONTROLS[2..].contains(&k),
             Self::Direct(_) => true,
         }
     }
@@ -50,7 +61,8 @@ impl Pick {
         match self {
             Self::Inherit => "기본값 상속".into(),
             Self::Held(Some(i)) => format!("누르는 동안 {}", p.layers[*i].name),
-            Self::Held(None) => "임시 지정 해제".into(),
+            Self::Held(None) => "임시 레이어 해제".into(),
+            Self::InheritHeld => "임시 기본값 상속".into(),
             Self::Direct(Action::Layer(i)) => format!("{} 레이어", p.layers[*i].name),
             Self::Direct(a) => a.label(),
         }
@@ -155,10 +167,16 @@ impl Editor {
                 layer.bindings.remove(k);
             }
             Pick::Held(Some(i)) => {
+                layer.disabled_momentary.remove(k);
                 layer.momentary.insert(k.into(), i);
             }
-            Pick::Held(None) => {
+            Pick::Held(None) | Pick::InheritHeld => {
                 layer.momentary.remove(k);
+                if l != 0 && matches!(pick, Pick::Held(None)) {
+                    layer.disabled_momentary.insert(k.into());
+                } else {
+                    layer.disabled_momentary.remove(k);
+                }
             }
         }
         self.set(p);
