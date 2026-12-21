@@ -7,7 +7,7 @@ import java.util.concurrent.*;
 final class LockedSession {
     final Wire client;
     final InputDevice device;
-    final LockedKeys keys;
+    final KeyRouter router;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor queue=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,
         new ArrayBlockingQueue<Runnable>(12));
@@ -18,7 +18,14 @@ final class LockedSession {
     LockedSession(Wire client, InputDevice device, Mapping map, PowerManager power) {
         this.client=client;
         this.device=device;
-        keys=new LockedKeys(map);
+        // This temporary demo session starts only after an authenticated probe.
+        ControlPolicy policy=new ControlPolicy();
+        policy.configure("demo",ControlPolicy.Mode.PC_ONLY,ControlPolicy.Policy.AUTO);
+        policy.visit(1);
+        policy.enable(true);
+        policy.availability(true);
+        router=new KeyRouter(map,policy,()->{});
+        router.resolve(device.getId());
         wake=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"NeuzotDial:send");
         wake.setReferenceCounted(false);
     }
@@ -56,7 +63,7 @@ final class LockedSession {
     }
 
     String summary() {
-        return "꺼짐·잠금 중 감지 "+received+"건 · 성공 "+success+"건 · 실패 "+failed+"건"
+        return "서비스 감지 "+received+"건 · 성공 "+success+"건 · 실패 "+failed+"건"
             +(dry>0 ? " · 모의 "+dry+"건" : "")+(skipped>0 ? " · 생략 "+skipped+"건" : "")
             +(pending>0 ? " · 전송 중 "+pending+"건" : "");
     }

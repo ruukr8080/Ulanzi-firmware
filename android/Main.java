@@ -20,11 +20,9 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private InputManager manager;
     private LinearLayout page;
     private Button device, toggle;
-    private TextView last, network, detected, delivered;
-    private TransferStatus status;
+    private TextView last, network;
     private Button rotation, moveMute;
     private boolean resumed;
-    private CheckBox lockedMode;
     private TextView lockedCounts;
     private EditText host, secret;
     private InputDevice selected;
@@ -87,7 +85,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         last.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         rotation=button(page,"회전 진단 설정",v->new AlertDialog.Builder(this)
             .setTitle("회전 진단 · 접근성 설정")
-            .setMessage("설치된 앱에서 Neuzot Dial 회전 진단을 켠 뒤 돌아와 장치를 다시 선택하세요. Android가 다른 키도 필터에 전달할 수 있습니다. 앱에서는 선택 장치의 음량 키를 진단하고, 꺼짐 전송을 켜면 잠금 중 등록한 키도 처리합니다. 다른 장치의 입력은 저장하거나 전송하지 않습니다.")
+            .setMessage("설치된 앱에서 Neuzot Dial 회전 진단을 켠 뒤 돌아와 장치를 다시 선택하세요. Android가 다른 키도 필터에 전달할 수 있습니다. 앱에서 선택한 장치의 키를 등록할 수 있습니다. PC 전송 중에는 잠금 상태나 다른 앱에서도 등록한 제어 키를 처리합니다. 다른 장치의 입력은 저장하거나 전송하지 않습니다.")
             .setPositiveButton("설정 열기",(dialog,id)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
             .setNegativeButton("취소",null).show());
         moveMute=button(page,"K164 음소거를 다이얼 누름으로 이동",v->{
@@ -132,7 +130,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             });
         }
         label("03   PC 연결  ·  TCP 39170",19);
-        label("연결 키는 메모리에만 유지됩니다. 화면 꺼짐 전송을 쓰려면 접근성에서 회전 진단을 켜세요.",14);
+        label("연결 키는 메모리에만 유지됩니다. PC 전송을 쓰려면 접근성에서 회전 진단을 켜세요.",14);
         button(page,"PC QR 코드 스캔",v->{
             stopSending();
             learning=-1;
@@ -143,11 +141,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         host=field("PC의 내부 IPv4 주소",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         secret=field("연결 키 64자리",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        lockedMode=new CheckBox(this);
-        lockedMode.setText("화면 꺼짐·잠금 중에도 PC 제어");
-        lockedMode.setSaveEnabled(false);
-        page.addView(lockedMode);
-        label("켜면 잠금 중에도 이 장치로 PC를 조작할 수 있습니다. 잠금 해제 후 다른 앱에서는 전송하지 않습니다. 종료하려면 전송 중지를 누르세요.",14);
+        label("전송 중에는 다른 앱과 잠금 화면에서도 등록한 키로 PC를 조작할 수 있습니다. 종료하려면 전송 중지를 누르세요.",14);
         toggle=button(page,"",v->{
             if (wire!=null) {stopSending();return;}
             try {
@@ -159,8 +153,6 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         });
         network=label("",15);
         network.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        detected=label("",15);
-        delivered=label("",15);
         lockedCounts=label("",15);
         lockedCounts.setVisibility(View.GONE);
         resolveDial();
@@ -191,13 +183,10 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
 
     private void verify(Wire client, Pairing pairing) {
         int attempt=++verification;
-        lockedMode.setEnabled(false);
         host.setEnabled(false);
         secret.setEnabled(false);
         toggle.setEnabled(false);
         network.setText(client.address.getAddress().getHostAddress()+" · PC 연결 및 인증 확인 중…");
-        detected.setText("");
-        delivered.setText("");
         worker.execute(()->{
             try {
                 client.send(0);
@@ -212,16 +201,12 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
                             : "PC 인증 완료 · PC 전송 시작을 누르세요.");
                         return;
                     }
-                    if (lockedMode.isChecked() && !RotationService.start(client,selected,map)) {
+                    if (!RotationService.start(client,selected,map)) {
                         stopSending();
-                        network.setText("꺼짐 전송 준비 실패 · 회전 진단 접근성 서비스와 장치 연결을 확인하세요.");
+                        network.setText("전송 준비 실패 · 회전 진단 접근성 서비스와 장치 연결을 확인하세요.");
                         return;
                     }
                     activate(client);
-                    delivered.post(()->{
-                        if (wire==client) delivered.requestRectangleOnScreen(
-                            new android.graphics.Rect(0,0,delivered.getWidth(),delivered.getHeight()));
-                    });
                 });
             } catch (Exception failure) {
                 runOnUiThread(()->{
@@ -234,16 +219,12 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     private void activate(Wire client) {
-        status=new TransferStatus();
         wire=client;
         host.setEnabled(false);
         secret.setEnabled(false);
-        lockedMode.setEnabled(false);
         toggle.setEnabled(true);
         toggle.setText("전송 중지");
         network.setText("PC 인증 완료 · "+client.address.getAddress().getHostAddress());
-        detected.setText("앱 화면 입력 감지 0건");
-        delivered.setText(status.summary());
         showLocked(RotationService.current());
     }
 
@@ -308,10 +289,12 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
                     : "장치가 변경되었습니다. 다시 선택하세요.");
                 return;
             }
+            stopSending();
             registration().edit().putString("descriptor",descriptor).apply();
             resolveDial();
         });
         if (registration().contains("descriptor")) picker.setNeutralButton("등록 해제",(dialog,i)->{
+            stopSending();
             registration().edit().remove("descriptor").apply();
             resolveDial();
         });
@@ -319,7 +302,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     private void select(InputDevice d) {
-        stopSending();
+        if (wire==null) stopSending();
         selected=d;
         count=0;
         learning=-1;
@@ -340,7 +323,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private void refresh() {
         if (resumed) RotationService.attach(this);
         moveMute.setVisibility(map.misplacedMute()?View.VISIBLE:View.GONE);
-        toggle.setEnabled(selected!=null);
+        toggle.setEnabled(wire!=null || selected!=null);
         for (int i=0;i<10;i++) {
             slots[i].setEnabled(selected!=null);
             choices[i].setEnabled(selected!=null);
@@ -354,15 +337,12 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         Wire old=wire;
         wire=null;
         RotationService.stop(old);
-        lockedMode.setEnabled(true);
         lockedCounts.setVisibility(View.GONE);
         worker.getQueue().clear();
         host.setEnabled(true);
         secret.setEnabled(true);
-        toggle.setEnabled(selected!=null);
+        toggle.setEnabled(wire!=null || selected!=null);
         toggle.setText("PC 전송 시작");
-        detected.setText("");
-        delivered.setText("");
         network.setText("진단만 사용 중");
     }
 
@@ -375,11 +355,11 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     boolean rotationReady() {
-        return resumed && hasWindowFocus() && selected!=null;
+        return resumed && hasWindowFocus() && selected!=null && learning>=0 && RotationService.current()==null;
     }
 
     void rotationStatus(boolean connected, boolean active) {
-        if (!connected && wire!=null && lockedMode.isChecked()) {
+        if (!connected && wire!=null) {
             stopSending();
             network.setText("접근성 연결이 끊겨 전송을 중지했습니다.");
         }
@@ -400,7 +380,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (!accepts(e)) return super.dispatchKeyEvent(e);
+        if (!rotationReady() || !accepts(e)) return super.dispatchKeyEvent(e);
         handleKey(e,"");
         return true;
     }
@@ -421,8 +401,18 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             for (int axis:new int[]{MotionEvent.AXIS_SCROLL,MotionEvent.AXIS_VSCROLL,MotionEvent.AXIS_HSCROLL}) {
                 float value=e.getAxisValue(axis);
                 if (value!=0) {
-                    input("A"+axis+(value>0?"+":"−"),MotionEvent.axisToString(axis),false);
-                    return true;
+                    String signal="A"+axis+(value>0?"+":"−");
+                    if (rotationReady()) {
+                        input(signal,MotionEvent.axisToString(axis),false);
+                        return true;
+                    }
+                    LockedSession session=RotationService.current();
+                    if (resumed && hasWindowFocus() && session!=null && session.client==wire) {
+                        int action=session.router.axis(signal);
+                        if (action>0) session.send(action);
+                        if (action!=0) return true;
+                    }
+                    break;
                 }
             }
         }
@@ -447,45 +437,6 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             return;
         }
         last.setText(info+(index<0?" · 미등록":" · "+SLOTS[index])+(repeat?" · 반복":""));
-        Wire client=wire;
-        if (client==null) return;
-        int action=index<0 ? 0 : map.actions[index];
-        detected.setText(status.input(signal,index<0 ? null : SLOTS[index],action,repeat));
-        if (action==0 || (repeat && action>2)) return;
-        long time=android.os.SystemClock.elapsedRealtime();
-        try {
-            worker.execute(()->{
-                if (wire!=client) return;
-                if (android.os.SystemClock.elapsedRealtime()-time>900) {
-                    runOnUiThread(()->skipped(client));
-                    return;
-                }
-                try {
-                    int result=client.send(action);
-                    runOnUiThread(()->{
-                        if (wire!=client) return;
-                        status.reply(ACTIONS[action],result);
-                        delivered.setText(status.summary());
-                    });
-                } catch (Exception e) {
-                    runOnUiThread(()->{
-                        if (wire==client) {
-                            CharSequence latest=detected.getText();
-                            stopSending();
-                            network.setText(TransferStatus.error(e));
-                            detected.setText(latest);
-                            delivered.setText("전송 중단 · 마지막 요청 결과 미확인\n"+status.summary());
-                        }
-                    });
-                }
-            });
-        } catch (RejectedExecutionException busy) {skipped(client);}
-    }
-
-    private void skipped(Wire client) {
-        if (wire!=client) return;
-        status.skip();
-        delivered.setText(status.summary());
     }
 
     @Override protected void onResume() {
@@ -494,13 +445,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         manager.registerInputDeviceListener(this,null);
         resolveDial();
         LockedSession session=RotationService.current();
-        if (session!=null && (selected==null || selected.getId()!=session.device.getId()
-                || !matches(selected,session.device.getDescriptor()))) {
-            RotationService.stop(session.client);
-            session=null;
-        }
         if (session!=null && wire!=session.client) {
-            lockedMode.setChecked(true);
+            learning=-1;
             host.setText(session.client.address.getAddress().getHostAddress());
             activate(session.client);
         } else if (session==null && wire!=null) {
@@ -518,12 +464,11 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         RotationService.detach(this);
         manager.unregisterInputDeviceListener(this);
         LockedSession session=RotationService.current();
-        if (isFinishing() || session==null || session.client!=wire) select(null);
+        if (session==null || session.client!=wire) select(null);
         super.onPause();
     }
 
     @Override protected void onDestroy() {
-        if (isFinishing()) RotationService.stop(wire);
         wire=null;
         worker.shutdownNow();
         super.onDestroy();

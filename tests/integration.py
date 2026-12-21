@@ -24,9 +24,11 @@ with tempfile.TemporaryDirectory() as tmp:
     sp.run([java / "javac", "-cp", ".tools/zxing.jar", "-d", folder, "android/DialRegistry.java", "android/Mapping.java", "android/LockedKeys.java", "android/TransferStatus.java",
             "android/Wire.java", "android/Pairing.java", "pc/ShowQR.java",
             "android/ControlPolicy.java", "tests/PolicyProbe.java",
+            "android/KeyRouter.java", "tests/RouterProbe.java",
             "tests/DialProbe.java", "tests/QRProbe.java", "tests/Probe.java"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.DialProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.PolicyProbe"], check=True)
+    sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.RouterProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", f"{folder}:.tools/zxing.jar",
             "org.neuzot.dial.QRProbe","192.168.1.7",key], check=True)
     for name in ["neuzot-drawer", "neuzot-d100h"]:

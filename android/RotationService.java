@@ -2,7 +2,6 @@ package org.neuzot.dial;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
-import android.app.KeyguardManager;
 import android.hardware.input.InputManager;
 import android.os.PowerManager;
 import android.view.InputDevice;
@@ -15,7 +14,6 @@ public final class RotationService extends AccessibilityService implements Input
     private static Main screen;
     private LockedSession session;
     private PowerManager power;
-    private KeyguardManager lock;
     private InputManager input;
 
     static void attach(Main activity) {
@@ -58,7 +56,7 @@ public final class RotationService extends AccessibilityService implements Input
 
     private boolean matches(InputDevice selected) {
         InputDevice d=input.getInputDevice(selected.getId());
-        return d!=null && Mapping.accepts(selected.getId(),d.getId(),d.isExternal(),d.isVirtual(),
+        return Main.resolveId(input,selected.getDescriptor())==selected.getId() && d!=null && Mapping.accepts(selected.getId(),d.getId(),d.isExternal(),d.isVirtual(),
             selected.getDescriptor().equals(d.getDescriptor()));
     }
 
@@ -81,7 +79,6 @@ public final class RotationService extends AccessibilityService implements Input
     @Override protected void onServiceConnected() {
         input=getSystemService(InputManager.class);
         power=getSystemService(PowerManager.class);
-        lock=getSystemService(KeyguardManager.class);
         input.registerInputDeviceListener(this,null);
         connected=this;
         update();
@@ -97,26 +94,29 @@ public final class RotationService extends AccessibilityService implements Input
         super.onDestroy();
     }
 
-    public void onInputDeviceRemoved(int id) {
-        if (session!=null && session.device.getId()==id) {
-            clear();
-            update();
-        }
+    private void resolveDial() {
+        if (session!=null) session.router.resolve(Main.resolveId(input,session.device.getDescriptor()));
     }
-    public void onInputDeviceChanged(int id) { onInputDeviceRemoved(id); }
-    public void onInputDeviceAdded(int id) {}
+
+    public void onInputDeviceRemoved(int id) {
+        if (session!=null) session.router.removed(id);
+        resolveDial();
+    }
+    public void onInputDeviceChanged(int id) { resolveDial(); }
+    public void onInputDeviceAdded(int id) { resolveDial(); }
 
     @Override protected boolean onKeyEvent(KeyEvent e) {
         if (connected!=this) return false;
-        if (session!=null && e.getDeviceId()==session.device.getId() && matches(session.device)
-                && (e.getAction()==KeyEvent.ACTION_DOWN || e.getAction()==KeyEvent.ACTION_UP)) {
-            boolean locked=LockedKeys.locked(power.isInteractive(),lock.isKeyguardLocked());
-            int action=session.keys.event(locked,e.getKeyCode(),e.getScanCode(),Main.modifiers(e),
-                e.getAction()==KeyEvent.ACTION_DOWN,e.getRepeatCount()>0);
-            if (action>0) session.send(action);
-            if (locked || action!=0) return action!=0;
-        }
-        return screen!=null && screen.rotationReady() && screen.receiveRotation(e);
+        if (session==null) return screen!=null && screen.rotationReady() && screen.receiveRotation(e);
+        if (e.getAction()!=KeyEvent.ACTION_DOWN && e.getAction()!=KeyEvent.ACTION_UP) return false;
+        resolveDial();
+        InputDevice d=e.getDevice();
+        if (d==null || !DialRegistry.eligible(d.getId(),d.isExternal(),d.isVirtual())
+                || !session.device.getDescriptor().equals(d.getDescriptor())) return false;
+        int action=session.router.route(e.getDeviceId(),e.getKeyCode(),e.getScanCode(),Main.modifiers(e),
+            e.getAction()==KeyEvent.ACTION_DOWN,e.getRepeatCount()>0);
+        if (action>0) session.send(action);
+        return action!=0;
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {}

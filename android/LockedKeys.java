@@ -16,9 +16,28 @@ final class LockedKeys {
         return "K"+code+" S"+scan+" M"+mods;
     }
 
+    void reset() { held.clear(); }
+
+    private long id(int code,int scan) {
+        return ((long)code<<32) | (scan & 0xffffffffL);
+    }
+
+    boolean consumed(int code,int scan) { return held.containsKey(id(code,scan)); }
+
+    void hold(int code,int scan,int action) { held.put(id(code,scan),action); }
+
+    void blockRepeats() { held.replaceAll((key,action)->-1); }
+
+    int action(String signal) {
+        int index=map.slot(signal);
+        if (index<0) return 0;
+        int action=map.actions[index];
+        return action>=1 && action<=6 ? action : 0;
+    }
+
     // 0 = pass through, -1 = consume without sending, 1..6 = send.
     int event(boolean locked, int code, int scan, int mods, boolean down, boolean repeat) {
-        long id = ((long)code<<32) | (scan & 0xffffffffL);
+        long id=id(code,scan);
         if (!down) return held.remove(id)==null ? 0 : -1;
         if (repeat) {
             Integer action=held.get(id);
@@ -27,11 +46,9 @@ final class LockedKeys {
         }
         held.remove(id);
         if (!locked) return 0;
-        int index=map.slot(signal(code,scan,mods));
-        if (index<0) return 0;
-        int action=map.actions[index];
-        if (action<1 || action>6) return 0;
-        held.put(id,action);
+        int action=action(signal(code,scan,mods));
+        if (action==0) return 0;
+        hold(code,scan,action);
         return action;
     }
 }

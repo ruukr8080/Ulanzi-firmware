@@ -1,0 +1,60 @@
+package org.neuzot.dial;
+
+// Main thread only. A consumed down owns its release, even if policy changes.
+final class KeyRouter {
+    private final LockedKeys keys;
+    private final ControlPolicy policy;
+    private final Runnable prompt;
+    private int resolved;
+    private long epoch;
+
+    KeyRouter(Mapping map,ControlPolicy policy,Runnable prompt) {
+        keys=new LockedKeys(map);
+        this.policy=policy;
+        this.prompt=prompt;
+    }
+
+    void reset() { keys.reset(); }
+
+    void removed(int id) {
+        if (resolved==id) resolve(0);
+    }
+
+    void resolve(int id) {
+        if (resolved!=id) reset();
+        resolved=id;
+    }
+
+    int route(int deviceId,int code,int scan,int mods,boolean down,boolean repeat) {
+        if (resolved<=0 || deviceId!=resolved) return 0;
+        if (epoch!=policy.epoch()) {
+            keys.blockRepeats();
+            epoch=policy.epoch();
+        }
+        if (!down || repeat) {
+            int action=keys.event(true,code,scan,mods,down,repeat);
+            if (action<=0 || decide(action)>0) return action;
+            keys.hold(code,scan,-1);
+            return -1;
+        }
+        if (keys.consumed(code,scan)) return -1;
+        int result=decide(keys.action(LockedKeys.signal(code,scan,mods)));
+        if (result!=0) keys.hold(code,scan,result);
+        return result;
+    }
+
+    // Activity already checked the scroll event against the current registration.
+    int axis(String signal) {
+        return decide(keys.action(signal));
+    }
+
+    private int decide(int action) {
+        if (action==0) return 0;
+        switch (policy.input()) {
+            case PASS: return 0;
+            case SEND: return action;
+            case PROMPT: prompt.run(); return -1;
+            default: return -1;
+        }
+    }
+}
