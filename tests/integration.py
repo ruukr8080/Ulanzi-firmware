@@ -5,9 +5,16 @@ from pathlib import Path
 import socket
 import subprocess as sp
 import tempfile
+import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
+manifest = ET.parse("android/AndroidManifest.xml").getroot()
+package = manifest.attrib["package"]
+version_code = int(manifest.attrib["{http://schemas.android.com/apk/res/android}versionCode"])
+assert package == "org.neuzot.dial"
+assert version_code > 6
+
 java = Path(os.environ.get("JAVA_HOME", root / ".tools/jdk")) / "bin"
 target = root / "build/cargo"
 sp.run(["cargo", "build", "--locked", "--target-dir", target], check=True)
