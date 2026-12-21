@@ -1,0 +1,3 @@
+<resources>
+    <string name="rotation_description">선택한 외부 장치의 음량 키를 진단합니다. 화면 꺼짐 전송을 직접 켜면 잠금 중에도 선택한 장치의 등록된 키로 PC를 제어합니다. 다른 입력은 저장하거나 전송하지 않습니다.</string>
+</resources>

@@ -1,0 +1,64 @@
+import hashlib
+import hmac
+import os
+from pathlib import Path
+import socket
+import subprocess as sp
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+java = Path(os.environ.get("JAVA_HOME", root / ".tools/jdk")) / "bin"
+target = root / "build/cargo"
+sp.run(["cargo", "build", "--locked", "--target-dir", target], check=True)
+binary = target / "debug/neuzot-dial"
+
+sp.run(["bash","zxing.sh"],check=True)
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+    key = folder / "pair.key"
+    log = folder / "calls"
+    sp.run([binary, "init", key], check=True)
+    assert key.stat().st_mode & 0o777 == 0o600
+    assert sp.run([binary, "init", key], capture_output=True).returncode != 0
+    sp.run([java / "javac", "-cp", ".tools/zxing.jar", "-d", folder, "android/Mapping.java", "android/LockedKeys.java", "android/TransferStatus.java",
+            "android/Wire.java", "android/Pairing.java", "pc/ShowQR.java",
+            "tests/QRProbe.java", "tests/Probe.java"], check=True)
+    sp.run([java / "java", "-ea", "-cp", f"{folder}:.tools/zxing.jar",
+            "org.neuzot.dial.QRProbe","192.168.1.7",key], check=True)
+    for name in ["neuzot-drawer", "neuzot-d100h"]:
+        stub = folder / name
+        stub.write_text('#!/bin/sh\necho "${0##*/} $*" >> "$LOG"\n')
+        stub.chmod(0o700)
+    for mode, status in [("check", "2"), ("run", "1")]:
+        env = dict(os.environ, PATH=tmp + ":/usr/bin", LOG=str(log))
+        proc = sp.Popen([binary, mode, "127.0.0.1:0", key], stdout=sp.PIPE, env=env, text=True)
+        try:
+            port = int(proc.stdout.readline().strip().split(":")[-1])
+            sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.Probe",
+                    key, str(port), status], check=True, timeout=15)
+            if mode == "check":
+                assert not log.exists()
+                continue
+            def exchange(action, replay=None):
+                with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+                    reader = sock.makefile("rb")
+                    hello = reader.read(64)
+                    body = b"ND1" + hello[:32] + bytes([1, action])
+                    frame = replay or bytes([action]) + hmac.digest(
+                        bytes.fromhex(key.read_text()), body, hashlib.sha256)
+                    sock.sendall(frame)
+                    return frame, reader.read(33)
+            valid, reply = exchange(1)
+            assert len(reply) == 33
+            assert exchange(1, valid)[1] == b""
+            assert exchange(255)[1] == b""
+            assert log.read_text().splitlines() == [
+                "neuzot-drawer ipc volume up", "neuzot-drawer ipc volume down",
+                "neuzot-drawer ipc volume mute", "neuzot-d100h previous",
+                "neuzot-d100h play-pause", "neuzot-d100h next",
+                "neuzot-drawer ipc volume up"]
+        finally:
+            proc.terminate()
+            proc.wait(timeout=3)
+print("OK: device filters, 10 slots, collisions, Java/Rust TCP, dry run, command arguments, authentication, replay, unknown action")
