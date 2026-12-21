@@ -1,6 +1,8 @@
 package org.neuzot.dial;
 
 import java.net.*;
+import java.util.*;
+import java.util.function.Consumer;
 
 public final class DiscoveryProbe {
     public static void main(String[] args) throws Exception {
@@ -60,6 +62,29 @@ public final class DiscoveryProbe {
         assert late.unique(epoch)==null && late.unique(policy.epoch())==null;
         late.probe(old,fake);
         assert probes[0]==2;
+        List<Consumer<InetSocketAddress>> callbacks=new ArrayList<>();
+        CandidateSet verified=new CandidateSet(epoch);
+        List<InetSocketAddress> completed=new ArrayList<>();
+        CandidateSet.Resolutions<InetSocketAddress> resolutions=new CandidateSet.Resolutions<>(
+            (service,callback)->callbacks.add(callback),
+            address->verified.probe(address,fake),
+            ()->completed.add(verified.unique(epoch)));
+        resolutions.add(old);
+        resolutions.add(pc);
+        assert callbacks.size()==1 && !resolutions.idle();
+        callbacks.get(0).accept(null); // first resolver failed
+        assert callbacks.size()==2 && completed.isEmpty();
+        callbacks.get(0).accept(old); // duplicate callback cannot steal the next slot
+        callbacks.get(1).accept(pc);
+        assert resolutions.idle() && completed.equals(Collections.singletonList(pc));
+        resolutions.add(old);
+        callbacks.get(2).accept(null);
+        assert completed.size()==2 && pc.equals(completed.get(1));
+        resolutions.add(old);
+        resolutions.add(pc);
+        resolutions.stop();
+        callbacks.get(3).accept(old);
+        assert callbacks.size()==4 && completed.size()==2 && probes[0]==3;
         System.out.println("DiscoveryProbe passed");
     }
 }

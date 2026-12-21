@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.net.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import javax.crypto.SecretKey;
 
 // Service-owned. All transitions and callbacks run on main, socket work runs on io.
@@ -117,7 +118,8 @@ final class PcDiscovery {
         final String profile;
         final long epoch;
         final CandidateSet candidates;
-        final Queue<NsdServiceInfo> queue=new ArrayDeque<>();
+        final CandidateSet.Resolutions<NsdServiceInfo> resolutions=
+            new CandidateSet.Resolutions<>(this::resolve,this::resolved,()->{resolving=null; complete();});
         final Set<String> names=new HashSet<>();
         final Runnable deadline=()->fail("탐색 시간 초과");
         final Runnable endSearch=this::endSearch;
@@ -194,37 +196,29 @@ final class PcDiscovery {
             main.post(()->{
                 if (round!=this || finished || !matches(info) || !names.add(info.getServiceName())) return;
                 if (names.size()>16) {fail("탐색 후보가 너무 많습니다"); return;}
-                queue.add(info);
-                resolveNext();
+                resolutions.add(info);
             });
         }
 
-        // Older NSD implementations only allow one resolution in flight.
-        private void resolveNext() {
-            if (resolving!=null || queue.isEmpty()) return;
+        private void resolve(NsdServiceInfo service,Consumer<NsdServiceInfo> callback) {
             resolving=new NsdManager.ResolveListener() {
                 public void onResolveFailed(NsdServiceInfo info,int error) {
-                    main.post(()->{
-                        if (round==Round.this && resolving==this) fail("PC 주소 확인 실패");
-                    });
+                    main.post(()->callback.accept(null));
                 }
                 public void onServiceResolved(NsdServiceInfo info) {
-                    main.post(()->{
-                        if (round!=Round.this || resolving!=this) return;
-                        resolving=null;
-                        if (matches(info) && info.getPort()==39170) {
-                            List<InetAddress> hosts=Build.VERSION.SDK_INT>=34 ?
-                                info.getHostAddresses() : Collections.singletonList(info.getHost());
-                            for (InetAddress host:hosts) if (host instanceof Inet4Address)
-                                probe(new InetSocketAddress(host,info.getPort()));
-                        }
-                        resolveNext();
-                        complete();
-                    });
+                    main.post(()->callback.accept(info));
                 }
             };
-            try {nsd.resolveService(queue.remove(),resolving);}
-            catch (RuntimeException unavailable) {fail("PC 주소 확인 실패");}
+            try {nsd.resolveService(service,resolving);}
+            catch (RuntimeException unavailable) {callback.accept(null);}
+        }
+
+        private void resolved(NsdServiceInfo info) {
+            if (!matches(info) || info.getPort()!=39170) return;
+            List<InetAddress> hosts=Build.VERSION.SDK_INT>=34 ?
+                info.getHostAddresses() : Collections.singletonList(info.getHost());
+            for (InetAddress host:hosts) if (host instanceof Inet4Address)
+                probe(new InetSocketAddress(host,info.getPort()));
         }
 
         private void endSearch() {
@@ -235,7 +229,7 @@ final class PcDiscovery {
         }
 
         private void complete() {
-            if (round!=this || !finished || pending!=0 || resolving!=null || !queue.isEmpty()) return;
+            if (round!=this || !finished || pending!=0 || !resolutions.idle()) return;
             InetSocketAddress address=candidates.unique(epoch);
             if (candidates.ambiguous()) {fail("인증된 PC 주소가 여러 개입니다"); return;}
             if (address==null || !local(network,address)) {fail("LAN 탐색 또는 PC 인증 실패"); return;}
@@ -257,6 +251,7 @@ final class PcDiscovery {
 
         void cancel() {
             cancelled=true;
+            resolutions.stop();
             candidates.stop();
             Wire connection=active;
             if (connection!=null) connection.cancel();

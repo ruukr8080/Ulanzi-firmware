@@ -2,10 +2,55 @@ package org.neuzot.dial;
 
 import java.net.*;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.HashSet;
 import java.util.Set;
 
 final class CandidateSet {
+    // One NSD resolution at a time. A null result skips only the failed service.
+    static final class Resolutions<T> {
+        private final ArrayDeque<T> queue=new ArrayDeque<>();
+        private final BiConsumer<T,Consumer<T>> resolve;
+        private final Consumer<T> found;
+        private final Runnable drained;
+        private Consumer<T> active;
+        private boolean stopped;
+
+        Resolutions(BiConsumer<T,Consumer<T>> resolve,Consumer<T> found,Runnable drained) {
+            this.resolve=resolve;
+            this.found=found;
+            this.drained=drained;
+        }
+
+        void add(T service) {
+            if (stopped) return;
+            queue.add(service);
+            if (active==null) next();
+        }
+
+        private void next() {
+            if (queue.isEmpty()) {drained.run(); return;}
+            active=new Consumer<T>() {
+                public void accept(T result) {
+                    if (active!=this) return;
+                    active=null;
+                    if (result!=null) found.accept(result);
+                    next();
+                }
+            };
+            resolve.accept(queue.remove(),active);
+        }
+
+        boolean idle() {return active==null && queue.isEmpty();}
+        void stop() {
+            stopped=true;
+            active=null;
+            queue.clear();
+        }
+    }
+
     interface Probe { boolean send(InetSocketAddress address,int action); }
     private final long epoch;
     private final Set<InetSocketAddress> tried=new HashSet<>(), verified=new HashSet<>();
