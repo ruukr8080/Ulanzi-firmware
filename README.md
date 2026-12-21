@@ -1,10 +1,13 @@
-# Ulanzi-firmware · Neuzot Dial 0.2.0
+# Ulanzi-firmware · Neuzot Dial
+
+- **Fedora 직결** · [Neuzot Dial Desktop 0.1.0 다운로드](https://github.com/ruukr8080/Ulanzi-firmware/releases/tag/desktop-v0.1.0) · [설치와 키맵 편집](desktop/README.md)
+- **Android 중계** · Android 0.2.0과 Linux 수신기는 아래 절차를 따른다. 두 버전은 각각 빌드하며 설정과 실행 권한도 분리한다.
+
+## Android 중계 앱 0.2.0
 
 Ulanzi D100H → Bluetooth → Android 중계 앱 → LAN → Linux PC의 Rust 수신기
 
 폰과 Bluetooth로 연결한 Ulanzi D100H로 같은 LAN의 Neuzot PC 한 대를 제어하는 Android 10 이상 테스트 앱이다. **Z Flip5 접힘 중 제어와 펼친 후 복구는 모두 미검증**이다. [검증 기록](docs/mvp-validation.md)에서 항목별 상태를 확인할 수 있다.
-
-Fedora에 D100H를 직접 연결했다면 [Rust 데스크톱 키맵 편집기](desktop/README.md)를 사용한다. 두 버전은 각각 빌드하며 설정과 실행 권한도 분리한다.
 
 ## 설치와 다이얼 등록
 

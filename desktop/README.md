@@ -2,7 +2,21 @@
 
 Bluetooth로 Fedora에 직접 연결한 D100H를 위한 Rust 앱이다. 편집과 입력 시험은 장치가 없어도 된다. 실제 입력 변환은 사용자가 선택한 D100H 한 대에만 적용한다. 폰용 APK, LAN 연결 키, PC의 폰 수신기는 기존대로 사용할 수 있다.
 
-## 빌드와 실행
+## Fedora 45 x86_64에 설치
+
+[Desktop 0.1.0 릴리스](https://github.com/ruukr8080/Ulanzi-firmware/releases/tag/desktop-v0.1.0)에서 `.tar.gz`와 `SHA256SUMS`를 같은 폴더에 받는다. 기존 편집 창은 저장 후 닫고 해당 폴더에서 일반 사용자로 실행한다.
+
+```sh
+sha256sum -c SHA256SUMS &&
+tar -xzf neuzot-dial-desktop-0.1.0-linux-x86_64.tar.gz &&
+python3 neuzot-dial-desktop-0.1.0-linux-x86_64/install.py
+```
+
+앱 메뉴에서 **Neuzot Dial**을 실행한다. 터미널에서는 아래 예시의 `./build/neuzot-dial-desktop` 대신 `~/.local/bin/neuzot-dial-desktop`을 사용한다. 배포 파일은 glibc 2.43 이상이 필요하다. [설치 환경과 제거 방법](packaging/README.md)을 참고한다.
+
+설치기는 기존 프로필과 자동 시작 여부를 유지한다. 이 앱이 만든 서비스가 있으면 실행 경로를 설치 위치로 옮기고 실행 중일 때만 재시작한다. 처음 설치한 경우 장치 선택과 **PC에 적용**을 마쳐야 서비스가 시작된다.
+
+## 소스에서 빌드와 실행
 
 저장소 루트에서 다음 두 명령을 실행한다. Rust/Cargo, Python 3, Wayland와 OpenGL이 필요하다. 파일 선택에는 Zenity를 사용한다. 한글은 fontconfig에서 IBM Plex Sans KR, Noto Sans CJK KR 등을 찾는다.
 
@@ -12,6 +26,8 @@ Bluetooth로 Fedora에 직접 연결한 D100H를 위한 Rust 앱이다. 편집�
 ```
 
 빌드 스크립트는 Cargo에서 지정한 출력 경로를 확인해 실행 파일을 위 위치로 복사한다. 서비스가 이 파일의 절대 경로를 기억하므로 설치 경로를 옮긴 경우 새 위치에서 다시 적용한다.
+
+배포 파일은 GNU/Linux x86_64에서 `./desktop/package.sh`로 만든다. Rust, Python 3, GNU tar, gzip, coreutils와 desktop-file-utils가 필요하다. 빌드 경로를 치환하고 의존성 고지를 생성한 뒤 임시 사용자 환경에서 설치와 복구를 검사한다. 결과물은 `build/dist/`의 압축 파일과 `SHA256SUMS`다.
 
 이전 버전에서 업데이트할 때는 편집 중인 변경을 저장하고 창을 닫은 뒤 빌드한다. PC 제어를 사용 중이었다면 빌드 후 `systemctl --user try-restart neuzot-dial-desktop.service`로 입력 서비스도 한 번 갱신한다. 구버전 서비스는 사이드 버튼과 마우스 보조 키 조합이 들어간 새 프로필을 읽을 수 없다.
 

@@ -2,7 +2,7 @@ use anyhow::{bail, Result};
 use neuzot_dial_desktop::{device, gui, profile, runtime, studio};
 use std::{env, path::Path, process::ExitCode};
 
-const HELP:&str = "neuzot-dial-desktop [--devices | --status | --check-profile | --check-ipc | --inspect-studio FILE | --daemon | --stop]";
+const HELP: &str = "neuzot-dial-desktop [--version | --devices | --status | --check-profile | --check-ipc | --inspect-studio FILE | --print-service | --daemon | --stop]";
 
 fn inspect(file: &Path) -> Result<()> {
     for (i, page) in studio::read(file)?.iter().enumerate() {
@@ -27,6 +27,10 @@ fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [] => gui::run()?,
+        [flag] if flag == "--version" => {
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+        }
+        [flag] if flag == "--print-service" => print!("{}", runtime::service_unit()?),
         [flag] if flag == "--daemon" => runtime::daemon()?,
         [flag] if flag == "--status" => println!("{}", runtime::status()),
         [flag] if flag == "--devices" => {

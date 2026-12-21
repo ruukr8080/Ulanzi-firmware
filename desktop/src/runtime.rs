@@ -10,7 +10,7 @@ use crate::{
     profile,
 };
 use anyhow::{ensure, Context, Result};
-pub use service::{apply_if_current, stop};
+pub use service::{apply_if_current, service_unit, stop};
 use std::{
     env,
     fs::{self, File, OpenOptions},

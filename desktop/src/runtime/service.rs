@@ -45,6 +45,16 @@ WantedBy=neuzot-session.target
 
 const SERVICE: &str = "neuzot-dial-desktop.service";
 
+/// Used by both the editor and the per-user package installer.
+pub fn service_unit() -> Result<String> {
+    let exe = env::current_exe()?;
+    ensure!(
+        exe.is_file(),
+        "실행 파일이 변경됐습니다. 편집기를 다시 열어 주세요"
+    );
+    unit_text(&exe)
+}
+
 fn systemctl(args: &[&str]) -> Result<()> {
     let output = Command::new("systemctl")
         .arg("--user")
@@ -92,7 +102,7 @@ pub(super) fn manage(
         }
         return Ok(());
     }
-    let contents = unit_text(&env::current_exe()?)?;
+    let contents = service_unit()?;
     let dir = unit.parent().context("서비스 경로 오류")?;
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
