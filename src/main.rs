@@ -1,3 +1,5 @@
+mod discovery;
+mod lan;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::{
@@ -37,7 +39,12 @@ fn command(id: u8) -> Option<(&'static str, &'static [&'static str])> {
     })
 }
 
-fn serve(mut socket: TcpStream, key: &Key, live: bool) -> io::Result<()> {
+fn serve(
+    mut socket: TcpStream,
+    key: &Key,
+    live: bool,
+    fresh: impl FnOnce() -> bool,
+) -> io::Result<()> {
     let start = Instant::now();
     let limit = Duration::from_secs(2);
     socket.set_read_timeout(Some(limit))?;
@@ -63,6 +70,9 @@ fn serve(mut socket: TcpStream, key: &Key, live: bool) -> io::Result<()> {
     let Some((program, args)) = command(id) else {
         return Ok(());
     };
+    if !fresh() {
+        return Ok(());
+    }
     let status = if !live {
         println!("dry-run {program} {}", args.join(" "));
         2
@@ -85,22 +95,31 @@ fn serve(mut socket: TcpStream, key: &Key, live: bool) -> io::Result<()> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let (addr, path, live) = match args.as_slice() {
-        [op, path] if op == "init" => {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)?;
-            writeln!(file, "{}", hex::encode(random()))?;
-            return Ok(());
-        }
-        [op, addr, path] if op == "check" || op == "run" => {
-            (addr.parse::<SocketAddrV4>()?, path, op == "run")
-        }
-        _ => return Err("init KEYFILE | check|run IPv4:PORT KEYFILE".into()),
-    };
-    if !addr.ip().is_private() && !addr.ip().is_loopback() {
+    let (addr, path, live) =
+        match args.as_slice() {
+            [op, path] if op == "init" => {
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(path)?;
+                writeln!(file, "{}", hex::encode(random()))?;
+                return Ok(());
+            }
+            [op, addr, path] if op == "check" || op == "run" => {
+                (Some(addr.parse::<SocketAddrV4>()?), path, op == "run")
+            }
+            [op, interface, path]
+                if (op == "check-lan" || op == "run-lan") && !interface.is_empty() =>
+            {
+                (None, path, op == "run-lan")
+            }
+            _ => return Err(
+                "init KEYFILE | check|run IPv4:PORT KEYFILE | check-lan|run-lan INTERFACE KEYFILE"
+                    .into(),
+            ),
+        };
+    if addr.is_some_and(|a| !a.ip().is_private() && !a.ip().is_loopback()) {
         return Err("use a private or loopback IPv4 address".into());
     }
     let file = fs::File::open(path)?;
@@ -111,10 +130,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     file.take(66).read_to_string(&mut s)?;
     let mut key = [0; 32];
     hex::decode_to_slice(s.trim_end(), &mut key)?;
+    let Some(addr) = addr else {
+        lan::run(&args[1], key, live)
+    };
     let server = TcpListener::bind(addr)?;
     println!("{} {}", args[0], server.local_addr()?);
     for stream in server.incoming() {
-        let _ = serve(stream?, &key, live);
+        let _ = serve(stream?, &key, live, || true);
     }
     Ok(())
 }
@@ -122,6 +144,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn authenticated_frame_from_stale_listener_is_discarded() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let key = random();
+        let server = std::thread::spawn(move || {
+            serve(listener.accept().unwrap().0, &key, false, || false).unwrap()
+        });
+        let mut hello = [0; 64];
+        client.read_exact(&mut hello).unwrap();
+        let nonce = hello[..32].try_into().unwrap();
+        let tag = mac(&key, &nonce, 1, 1).finalize().into_bytes();
+        client.write_all(&[1]).unwrap();
+        client.write_all(&tag).unwrap();
+        assert_eq!(client.read(&mut [0; 33]).unwrap(), 0);
+        server.join().unwrap();
+    }
+
     #[test]
     fn only_six_actions() {
         for id in 0..=255 {

@@ -21,6 +21,17 @@ with tempfile.TemporaryDirectory() as tmp:
     sp.run([binary, "init", key], check=True)
     assert key.stat().st_mode & 0o777 == 0o600
     assert sp.run([binary, "init", key], capture_output=True).returncode != 0
+    # Neither loopback nor a missing interface may fall back to another LAN.
+    for interface in ["lo", "no-such-dial-if"]:
+        proc = sp.Popen([binary, "check-lan", interface, key], stdout=sp.PIPE, stderr=sp.PIPE)
+        try:
+            proc.wait(timeout=0.7)
+            raise AssertionError("receiver did not wait for a private address")
+        except sp.TimeoutExpired:
+            pass
+        finally:
+            proc.terminate()
+            assert proc.communicate(timeout=3) == (b"", b"")
     sp.run([java / "javac", "-cp", ".tools/zxing.jar", "-d", folder, "android/DialRegistry.java", "android/Mapping.java", "android/LockedKeys.java", "android/TransferStatus.java",
             "android/Wire.java", "android/Pairing.java", "pc/ShowQR.java",
             "android/ControlPolicy.java", "tests/PolicyProbe.java",
