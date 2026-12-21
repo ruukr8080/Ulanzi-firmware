@@ -4,6 +4,8 @@ Ulanzi D100H → Bluetooth → Android 중계 앱 → LAN → Linux PC의 Rust �
 
 폰과 Bluetooth로 연결한 Ulanzi D100H로 같은 LAN의 Neuzot PC 한 대를 제어하는 Android 10 이상 테스트 앱이다. **Z Flip5 접힘 중 제어와 펼친 후 복구는 모두 미검증**이다. [검증 기록](docs/mvp-validation.md)에서 항목별 상태를 확인할 수 있다.
 
+Fedora에 D100H를 직접 연결했다면 [Rust 데스크톱 키맵 편집기](desktop/README.md)를 사용한다. 두 버전은 각각 빌드하며 설정과 실행 권한도 분리한다.
+
 ## 설치와 다이얼 등록
 
 1. 아래 빌드 절차로 만든 `build/neuzot-dial-debug.apk`를 설치한다. 이 버전의 보관본은 `build/neuzot-dial-0.2.0.apk`다. 0.1.5에서 업데이트할 때는 기존 앱과 데이터를 지우지 말고 같은 서명의 APK를 사용한다.
