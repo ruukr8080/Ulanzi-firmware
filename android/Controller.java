@@ -3,9 +3,35 @@ package org.neuzot.dial;
 import java.net.InetSocketAddress;
 import java.util.concurrent.Executor;
 import java.util.function.LongSupplier;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 // One instance per service. Main-thread state survives screen replacement.
 final class Controller implements Sender.Listener {
+    // A resumed screen observes service state without acquiring session ownership.
+    static final class Screens<T> {
+        private final Supplier<Snapshot> state;
+        private final BiConsumer<T,Snapshot> render;
+        private T screen;
+        Screens(Supplier<Snapshot> state,BiConsumer<T,Snapshot> render) {
+            this.state=state;
+            this.render=render;
+        }
+        T current() {return screen;}
+        void attach(T activity) {
+            screen=activity;
+            refresh();
+        }
+        boolean detach(T activity) {
+            if (screen!=activity) return false;
+            screen=null;
+            return true;
+        }
+        void refresh() {
+            if (screen!=null) render.accept(screen,state.get());
+        }
+    }
+
     interface Host {
         Sender.Transport open(InetSocketAddress address);
         void probe(long epoch);
@@ -172,6 +198,8 @@ final class Controller implements Sender.Listener {
         delay=Math.min(30,delay*2);
         host.changed();
     }
+
+    public void uncertain() {transfers.uncertain();}
 
     public void busy(boolean active) {host.busy(active);}
 

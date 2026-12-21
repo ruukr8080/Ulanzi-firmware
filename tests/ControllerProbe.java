@@ -7,6 +7,9 @@ public class ControllerProbe implements Controller.Host, Sender.Transport {
     final ArrayDeque<Runnable> io=new ArrayDeque<>(), main=new ArrayDeque<>();
     final InetSocketAddress target=new InetSocketAddress("127.0.0.1",39170);
     final Controller controller=new Controller(this,io::add,main::add,()->now());
+    static final class Screen {Controller.Snapshot shown;}
+    final Controller.Screens<Screen> screens=new Controller.Screens<>(controller::snapshot,
+        (screen,state)->screen.shown=state);
     long time=123, epoch;
     int attempts,sends,phones,prompts,reply=-1,delay;
     Runnable retry;
@@ -22,7 +25,7 @@ public class ControllerProbe implements Controller.Host, Sender.Transport {
     public void schedule(int seconds,Runnable task) {delay=seconds; retry=task;}
     public void clear() {}
     public void prompt(String id,long token) {prompts++;}
-    public void changed() {}
+    public void changed() {screens.refresh();}
     public void authenticated(InetSocketAddress address) {}
     public void busy(boolean busy) {}
     void begin(ControlPolicy.Policy policy) {
@@ -54,12 +57,27 @@ public class ControllerProbe implements Controller.Host, Sender.Transport {
         t.input();
         assert t.phones==0;
         c.onResolved(t.epoch,t.target);
-        Controller.Snapshot screen=c.snapshot();
+        Screen first=new Screen(),replacement=new Screen();
+        t.screens.attach(first);
+        t.input();
+        Controller.Snapshot screen=first.shown;
+        t.screens.detach(first);
+        t.reply=1;
+        t.io.remove().run();
+        t.screens.attach(replacement);
+        assert !t.screens.detach(first);
+        assert screen.enabled && replacement.shown.enabled && screen.id.equals(replacement.shown.id);
+        assert screen.approval.equals("승인됨") && screen.approval.equals(replacement.shown.approval);
+        assert screen.lastAuth==replacement.shown.lastAuth && replacement.shown.canProbe;
+        t.main.remove().run();
+        assert t.sends==1 && replacement.shown.result.contains("실행 성공");
+        assert first.shown==screen && t.attempts==1;
+        t.reply=-1;
         c.resolve(0,"제거");
         c.resolve(2,"추가");
         assert screen.enabled && c.snapshot().enabled && c.snapshot().canProbe && t.attempts==1;
         t.input(); t.input(); t.flush();
-        assert t.sends==1 && t.phones==0 && c.snapshot().result.contains("미확인");
+        assert t.sends==2 && t.phones==0 && c.snapshot().result.contains("미확인 1건");
         t.input();
         assert t.phones==1;
         for (int seconds:new int[]{1,2,4,8,16,30,30}) {
@@ -75,7 +93,7 @@ public class ControllerProbe implements Controller.Host, Sender.Transport {
         assert t.attempts==before && c.snapshot().result.contains("실행 실패");
         t.reply=2;
         t.input(); t.input(); t.time+=901; t.flush();
-        assert t.sends==2 && c.snapshot().result.contains("생략");
+        assert t.sends==3 && c.snapshot().result.contains("생략");
         t.input(); t.flush();
         assert c.snapshot().result.contains("모의");
         c.retry(t.target);
@@ -99,7 +117,27 @@ public class ControllerProbe implements Controller.Host, Sender.Transport {
         int sent=t.sends;
         c.visit(3);
         t.io.remove().run();
-        assert t.sends==sent;
+        assert t.sends==sent && c.snapshot().result.contains("미확인 0건");
+        c.onResolved(t.epoch,t.target);
+        t.input(); t.input(); t.input();
+        t.reply=1; t.io.remove().run();
+        c.visit(4);
+        assert c.snapshot().result.contains("미확인 1건");
+        t.main.remove().run();
+        sent++;
+        assert t.sends==sent && t.io.isEmpty() && c.snapshot().result.contains("미확인 1건");
+        c.retry(t.target);
+        t.io.remove().run();
+        c.retry(null);
+        t.main.remove().run();
+        assert c.snapshot().result.contains("미확인 1건");
+        c.onResolved(t.epoch,t.target);
+        t.input();
+        t.io.remove().run();
+        c.retry(null);
+        t.main.remove().run();
+        sent++;
+        assert t.sends==sent && c.snapshot().result.contains("미확인 2건");
         c.onResolved(t.epoch,t.target);
         t.reply=1;
         for (int i=0;i<14;i++) t.input();

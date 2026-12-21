@@ -15,7 +15,9 @@ import android.view.accessibility.AccessibilityEvent;
 // Only the resumed activity is referenced. The controller belongs to the service.
 public final class RotationService extends AccessibilityService implements InputManager.InputDeviceListener, Controller.Host, PcDiscovery.Listener {
     private static RotationService connected;
-    private static Main screen;
+    private static final Controller.Screens<Main> screens=new Controller.Screens<>(
+        RotationService::current,(screen,state)->screen.showControl(state,
+            state!=null && state.token!=0 && connected.approval.available()));
     private static final KeyRouter.Registration registration=new KeyRouter.Registration();
     private static InputDevice learningDevice;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -32,13 +34,12 @@ public final class RotationService extends AccessibilityService implements Input
     private InputManager input;
 
     static void attach(Main activity) {
-        screen=activity;
+        screens.attach(activity);
         update();
     }
 
     static void detach(Main activity) {
-        if (screen==activity) {
-            screen=null;
+        if (screens.detach(activity)) {
             if (connected==null) clearRegistration();
             else update();
         }
@@ -104,12 +105,10 @@ public final class RotationService extends AccessibilityService implements Input
     }
     public void prompt(String id,long token) {approval.show(id,token);}
     public void changed() {
-        if (connected==this && screen!=null) {
-            Controller.Snapshot state=current();
-            screen.showControl(state,state!=null && state.token!=0 && approval.available());
-        }
+        if (connected==this) screens.refresh();
     }
     public void authenticated(InetSocketAddress address) {
+        Main screen=screens.current();
         String host=address.getAddress().getHostAddress();
         if (host.equals(profile.host)) return;
         try {
@@ -140,6 +139,7 @@ public final class RotationService extends AccessibilityService implements Input
     }
 
     private static void update() {
+        Main screen=screens.current();
         boolean active=registration.active() || current()!=null || (screen!=null && screen.rotationReady());
         if (connected!=null) {
             AccessibilityServiceInfo info=connected.getServiceInfo();
@@ -154,7 +154,7 @@ public final class RotationService extends AccessibilityService implements Input
         }
         if (screen!=null) {
             screen.rotationStatus(connected!=null,active);
-            screen.showControl(current(),connected!=null && connected.approval.available());
+            screens.refresh();
         }
     }
 
@@ -241,6 +241,7 @@ public final class RotationService extends AccessibilityService implements Input
     @Override protected boolean onKeyEvent(KeyEvent e) {
         if (connected!=this) return false;
         if (registrationKey(e,false)==-1) return true;
+        Main screen=screens.current();
         if (profile==null) return screen!=null && screen.rotationReady() && screen.receiveRotation(e);
         if (e.getAction()!=KeyEvent.ACTION_DOWN && e.getAction()!=KeyEvent.ACTION_UP) return false;
         resolveDial();

@@ -13,6 +13,7 @@ final class Sender {
     }
     interface Listener {
         void busy(boolean active);
+        void uncertain();
         void complete(long epoch,int action,int result);
     }
     static final int UNKNOWN=-1, SKIPPED=-2;
@@ -56,8 +57,15 @@ final class Sender {
 
     void cancel() {
         waiting.clear();
-        if (active!=null) listener.busy(false);
-        active=null;
+        Job old=active;
+        if (old!=null) {
+            // Serialize cancellation with entry into transport, never with the socket I/O.
+            synchronized (old) {
+                active=null;
+                if (old.inFlight) listener.uncertain();
+            }
+            listener.busy(false);
+        }
         if (transport!=null) transport.cancel();
         transport=null;
     }
@@ -66,21 +74,28 @@ final class Sender {
         final long generation,start=clock.getAsLong();
         final int action;
         final Transport client;
+        boolean inFlight;
         Job(long epoch,int action,Transport client) {
             generation=epoch;
             this.action=action;
             this.client=client;
         }
         public void run() {
-            if (active!=this) return;
+            boolean expired;
+            synchronized (this) {
+                if (active!=this) return;
+                expired=clock.getAsLong()-start>900;
+                inFlight=!expired && action!=0;
+            }
             int result;
             try {
-                result=clock.getAsLong()-start>900 ? SKIPPED : client.send(action);
+                result=expired ? SKIPPED : client.send(action);
                 if (result>2) result=UNKNOWN;
             } catch (Exception error) {result=UNKNOWN;}
             int reply=result;
             main.execute(()->{
                 if (active!=this) return;
+                inFlight=false;
                 listener.complete(generation,action,reply);
                 if (active!=this) return;
                 active=null;
