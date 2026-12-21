@@ -148,6 +148,8 @@ pub enum Input {
     Down(String),
     Up(String),
     Turn(i8),
+    /// A dedicated press-and-turn report, independent of button down/up.
+    HeldTurn(i8),
     Raw(Action),
 }
 

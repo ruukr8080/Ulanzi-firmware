@@ -122,6 +122,56 @@ fn held_turn_overrides_long_and_distinguishes_dial_from_button() {
 }
 
 #[test]
+fn direct_held_turn_changes_workspaces_without_taps_or_scroll() {
+    let mut p = profile();
+    let bindings = &mut p.layers[0].bindings;
+    bindings.insert("tap-cw".into(), Workspace(0));
+    bindings.insert("tap-ccw".into(), Workspace(-1));
+    bindings.insert("tap".into(), Media(MediaKey::Mute));
+    bindings.insert("tap-long".into(), Shortcut("Enter".into()));
+    bindings.insert("tap-dbl".into(), Shortcut("Tab".into()));
+    let mut engine = Engine::new(p);
+    assert_eq!(engine.feed(Turn(1), 0), [Wheel(1)]);
+    assert_eq!(engine.feed(HeldTurn(1), 10), [Workspace(0)]);
+    assert_eq!(engine.feed(HeldTurn(-1), 30), [Workspace(-1)]);
+    assert_eq!(engine.feed(HeldTurn(-1), 40), [Workspace(-1)]);
+    assert_eq!(engine.feed(Turn(-1), 50), [Wheel(-1)]);
+    assert!(engine.tick(1000).is_empty());
+    assert!(engine.feed(Down("tap".into()), 1010).is_empty());
+    assert!(engine.feed(Up("tap".into()), 1020).is_empty());
+    assert_eq!(engine.tick(1320), [Media(MediaKey::Mute)]);
+}
+
+#[test]
+fn direct_held_turn_uses_momentary_layer_and_inherits_before_plain_turn_fallback() {
+    let mut p = profile();
+    p.layers[0].momentary.insert("b1".into(), 2);
+    p.layers[0].bindings.insert("tap-cw".into(), Workspace(0));
+    let mut engine = Engine::new(p);
+    assert!(engine.feed(Down("b1".into()), 0).is_empty());
+    assert_eq!(engine.feed(HeldTurn(1), 1), [Workspace(0)]);
+    assert_eq!(engine.feed(HeldTurn(-1), 2), [Media(MediaKey::Down)]);
+    assert!(engine.feed(Up("b1".into()), 3).is_empty());
+    assert_eq!(engine.feed(HeldTurn(-1), 4), [Wheel(-1)]);
+}
+
+#[test]
+fn direct_held_turn_obeys_pass_ignore_and_rejects_invalid_directions() {
+    let mut p = profile();
+    p.layers[0].bindings.insert("tap-cw".into(), Workspace(0));
+    p.layers[0].bindings.insert("tap-ccw".into(), Workspace(-1));
+    p.layers[1].bindings.insert("tap-cw".into(), Pass);
+    p.layers[1].bindings.insert("tap-ccw".into(), Ignore);
+    let mut engine = Engine::new(p);
+    engine.sync_focus("browser");
+    assert_eq!(engine.feed(HeldTurn(1), 0), [Media(MediaKey::Up)]);
+    assert!(engine.feed(HeldTurn(-1), 1).is_empty());
+    for direction in [0, -2, 2] {
+        assert!(engine.feed(HeldTurn(direction), 2).is_empty());
+    }
+}
+
+#[test]
 fn first_turn_uses_momentary_except_for_explicit_held_directions() {
     let mut p = profile();
     p.active = 1;

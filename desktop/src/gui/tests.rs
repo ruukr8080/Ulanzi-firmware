@@ -545,6 +545,51 @@ fn pinning_then_importing_a_new_layer_preserves_the_pin_when_saving() {
 }
 
 #[test]
+fn dedicated_trial_uses_physical_buttons_and_a_single_held_turn() {
+    let ctx = Context::default();
+    fonts(&ctx);
+    let mut app = Workbench::new(Ok(Profile::default()), |p, _| p.validate());
+    let e = &mut app.editor;
+    e.pair();
+    e.assign(1, "tap", Pick::Direct(Action::Shortcut("Space".into())));
+    e.assign(1, "tap-long", Pick::Direct(Action::Shortcut("Esc".into())));
+    e.assign(1, "b1-long", Pick::Direct(Action::Wheel(1)));
+    e.assign(1, "tap-cw", Pick::Direct(Action::Workspace(0)));
+    e.draft.signals.insert("b1".into(), Action::Wheel(-1));
+    e.draft
+        .signals
+        .insert("b2".into(), e.draft.signals["cw"].clone());
+    app.status = "PC 적용 중 · D100H 전용 모드".into();
+    frame(&mut app, &ctx, vec![]);
+    let mut trial = app.editor.trial();
+    assert_eq!(
+        simulate(&mut trial, "tap-cw", "firefox"),
+        [Action::Workspace(0)]
+    );
+    assert_eq!(
+        simulate(&mut trial, "tap-ccw", "firefox"),
+        [Action::Wheel(-1)]
+    );
+    assert_eq!(simulate(&mut trial, "cw", "firefox"), [Action::Wheel(1)]);
+    assert_eq!(
+        simulate(&mut trial, "b1-long", "firefox"),
+        [Action::Wheel(1)]
+    );
+    assert_eq!(
+        simulate(&mut trial, "tap-long", "firefox"),
+        [Action::Shortcut("Space".into())]
+    );
+    let result = super::trial_result(&mut trial, "tap-cw", "firefox");
+    assert!(!result.contains(" + ") && !result.contains("음량"));
+    app.status = "PC 적용 중 · 전용 모드 연결 중".into();
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(
+        simulate(&mut app.editor.trial(), "cw", "firefox"),
+        [app.editor.draft.signals["cw"].clone()]
+    );
+}
+
+#[test]
 fn button_with_a_wheel_signal_releases_before_long_press_or_turn() {
     let mut e = Editor::new(Profile::default());
     e.pair();

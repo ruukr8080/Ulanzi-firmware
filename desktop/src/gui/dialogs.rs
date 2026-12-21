@@ -102,6 +102,10 @@ impl Workbench {
                             Pane::Shortcut(draft) => draft.show(ui, &mut self.editor),
                             Pane::Review => review(ui, &self.saved, &self.editor.draft),
                             Pane::Trial(t) => {
+                                if t.editor.dedicated != self.editor.dedicated {
+                                    t.editor.dedicated = self.editor.dedicated;
+                                    t.result.clear();
+                                }
                                 t.show(ui);
                                 false
                             }
@@ -279,6 +283,9 @@ impl Settings {
     fn show(&mut self, ui: &mut Ui, e: &mut Editor, status: &str) -> bool {
         let p = &mut self.draft;
         ui.label(status);
+        if e.dedicated {
+            ui.label("버튼과 다이얼을 직접 구분합니다. 다이얼을 누른 채 돌리면 방향별로 하나의 신호가 들어옵니다.");
+        }
         ui.horizontal_wrapped(|ui| {
             ui.strong("Bluetooth · D100H");
             if ui.button("다시 찾기").clicked() {
@@ -353,7 +360,7 @@ impl Settings {
 }
 fn signal_settings(ui: &mut Ui, p: &mut Profile) {
     ui.label(
-        "실제 D100H에서 확인한 신호를 입력하세요. 같은 신호를 보내는 버튼은 구별되지 않습니다.",
+        "원래 신호는 표준 모드와 ‘장치 신호 그대로’에 사용합니다. 표준 모드에서는 같은 신호를 보내는 버튼을 구별할 수 없습니다.",
     );
     let mut options: Vec<_> = choices_for_signals();
     options.push(Action::Shortcut("Space".into()));
@@ -448,7 +455,11 @@ impl Trial {
     }
     fn controls(&mut self, ui: &mut Ui) {
         let e = &mut self.editor;
-        ui.strong("편집안 모의 시험");
+        ui.strong(if e.dedicated {
+            "편집안 모의 시험 · D100H 전용 모드"
+        } else {
+            "편집안 모의 시험"
+        });
         ui.horizontal_wrapped(|ui| {
             let p = &mut e.draft;
             let previous = self.app.clone();
@@ -515,7 +526,9 @@ impl Trial {
                 }
             });
         ui.label("실제 PC 동작은 실행하지 않습니다.");
-        if pulse_button(&e.draft, &e.selected.key) {
+        if e.dedicated {
+            ui.small("다이얼을 누른 채 돌리면 회전 신호만 들어옵니다. 단독 누름은 뗄 때 짧게 처리하며 길게 누르기는 미확인입니다.");
+        } else if pulse_button(&e.draft, &e.selected.key) {
             ui.colored_label(
                 c.warn,
                 "휠 신호는 즉시 놓습니다. 길게 누를 수 없고 회전은 따로 처리합니다.",
@@ -736,6 +749,9 @@ pub(super) fn trial_result(e: &mut Editor, key: &str, app: &str) -> String {
     }
     if results.is_empty() {
         results.push("입력 무시".into());
+    }
+    if e.dedicated {
+        return format!("{}  →  {}", input_label(key), results.join(" + "));
     }
     format!(
         "{} · {}  →  {}",

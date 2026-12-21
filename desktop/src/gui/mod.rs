@@ -50,6 +50,10 @@ impl Workbench {
     #[cfg(feature = "gui-check")]
     fn preview(mut self, ctx: &Context) -> Self {
         match std::env::var("DIAL_VIEW").as_deref() {
+            Ok(key @ ("cw" | "ccw" | "tap-cw" | "tap-ccw")) => {
+                self.editor.select(self.editor.draft.active, key);
+                self.group = if key.starts_with("tap-") { 4 } else { 2 };
+            }
             Ok("matrix") => self.editor.selected.matrix = true,
             Ok("layers") => {
                 self.editor.select(self.editor.draft.active, "b1");
@@ -385,6 +389,7 @@ impl Workbench {
         }
     }
     fn show(&mut self, ui: &mut Ui) {
+        self.editor.dedicated = self.status.ends_with(" · D100H 전용 모드");
         let ctx = ui.ctx().clone();
         let c = colors(ui);
         let w = ui.available_width().max(356.);

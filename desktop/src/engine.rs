@@ -131,6 +131,8 @@ impl Engine {
             Input::Up(key) => self.up(&key, now, &mut out),
             Input::Turn(1) => self.turn(0, &mut out),
             Input::Turn(-1) => self.turn(1, &mut out),
+            Input::HeldTurn(1) => self.held_turn(0, &mut out),
+            Input::HeldTurn(-1) => self.held_turn(1, &mut out),
             Input::Raw(
                 a @ (Action::Shortcut(_) | Action::Media(_) | Action::Click(_) | Action::Wheel(_)),
             ) => out.push(a),
@@ -253,6 +255,18 @@ impl Engine {
             let layer = self.use_layer();
             self.profile.resolve(layer, key)
         });
+        self.dispatch(key, action, out);
+    }
+
+    fn held_turn(&mut self, direction: usize, out: &mut Vec<Action>) {
+        let layer = self.use_layer();
+        let key = CONTROLS[direction];
+        let gesture = ["tap-cw", "tap-ccw"][direction];
+        let action = self
+            .profile
+            .binding(layer, gesture)
+            .cloned()
+            .unwrap_or_else(|| self.profile.resolve(layer, key));
         self.dispatch(key, action, out);
     }
 

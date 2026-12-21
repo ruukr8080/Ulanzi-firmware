@@ -74,6 +74,7 @@ pub struct Editor {
     pub history: Vec<(Profile, Selection)>,
     pub msg: String,
     pub trial_hit: Option<bool>,
+    pub dedicated: bool,
 }
 impl Editor {
     pub fn new(draft: Profile) -> Self {
@@ -90,12 +91,14 @@ impl Editor {
             history: vec![],
             msg: String::new(),
             trial_hit: None,
+            dedicated: false,
         }
     }
     pub fn trial(&self) -> Self {
         Self {
             selected: self.selected.clone(),
             trial_hit: Some(false),
+            dedicated: self.dedicated,
             ..Self::new(self.pending_profile().into_owned())
         }
     }
@@ -323,7 +326,7 @@ pub fn simulate(e: &mut Editor, k: &str, app: &str) -> Vec<Action> {
     // held turn may still emit a normal press or a normal turn on its own.
     let signals = &e.draft.signals;
     let input = |control: &str| {
-        if duplicate(signals, control).is_some() {
+        if !e.dedicated && duplicate(signals, control).is_some() {
             Input::Raw(signals[control].clone())
         } else if rotation(control) {
             Input::Turn(if control == "cw" { 1 } else { -1 })
@@ -331,14 +334,24 @@ pub fn simulate(e: &mut Editor, k: &str, app: &str) -> Vec<Action> {
             Input::Down(control.to_owned())
         }
     };
-    let first = input(u);
+    let held_dial = e.dedicated && u == "tap" && rotation(g);
+    let first = if held_dial {
+        Input::HeldTurn(if g == "cw" { 1 } else { -1 })
+    } else {
+        input(u)
+    };
     let mut out = engine.feed(first.clone(), 0);
     let button = matches!(first, Input::Down(_));
-    let pulse = button && pulse_button(&e.draft, u);
+    let pulse = button
+        && if e.dedicated {
+            u == "tap"
+        } else {
+            pulse_button(&e.draft, u)
+        };
     if pulse {
         out.extend(engine.feed(Input::Up(u.into()), 0));
     }
-    if rotation(g) {
+    if rotation(g) && !held_dial {
         out.extend(engine.feed(input(g), 20));
     }
     if button && !pulse {

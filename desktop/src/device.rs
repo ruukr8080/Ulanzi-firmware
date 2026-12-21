@@ -2,6 +2,7 @@
 mod codec;
 #[cfg(test)]
 mod tests;
+mod vendor;
 
 use crate::model::{Action, Input, Profile};
 use anyhow::{bail, ensure, Context, Result};
@@ -142,6 +143,10 @@ pub struct Capture(Option<Session>);
 
 struct Session {
     sources: [RawDevice; 2],
+    dial: DeviceInfo,
+    vendor: Option<vendor::Vendor>,
+    next_probe: u64,
+    vendor_unavailable: bool,
     reports: Reports,
     codec: Codec,
     output: Output,
@@ -175,12 +180,29 @@ impl Capture {
         }
         let output =
             Output::new(&sources).context("/dev/uinput 권한과 가상 입력 장치 지원을 확인하세요")?;
+        // The optional port must not break a working evdev installation.
+        let vendor = vendor::Vendor::open(&d.id, &d.keyboard);
         Ok(Self(Some(Session {
             sources,
+            dial: d,
+            vendor_unavailable: vendor.is_err(),
+            vendor: vendor.unwrap_or(None),
+            next_probe: 1_000,
             reports: Reports::default(),
             codec,
             output,
         })))
+    }
+
+    pub(crate) fn mode(&self) -> &'static str {
+        if self.0.as_ref().is_some_and(|s| s.vendor_unavailable) {
+            return " · 표준 모드 (전용 연결 실패)";
+        }
+        match self.0.as_ref().and_then(|s| s.vendor.as_ref()) {
+            None => "",
+            Some(v) if v.ready() => " · D100H 전용 모드",
+            Some(_) => " · 전용 모드 연결 중",
+        }
     }
 
     /// Polling never emits events. Dispatch both variants in order and
@@ -217,6 +239,16 @@ fn connected<T, R>(session: &mut Option<T>, f: impl FnOnce(&mut T) -> Result<R>)
 
 impl Session {
     fn poll(&mut self, now_ms: u64) -> Result<Vec<(u64, Event)>> {
+        // udev may grant access slightly after evdev appears on reconnect.
+        // Start a fresh session so no legacy press or timer crosses modes.
+        if self.vendor.is_none() && now_ms >= self.next_probe {
+            self.next_probe = now_ms + 2_000;
+            match vendor::Vendor::open(&self.dial.id, &self.dial.keyboard) {
+                Ok(Some(_)) => bail!("D100H 전용 모드로 다시 연결합니다"),
+                Ok(None) => self.vendor_unavailable = false,
+                Err(_) => self.vendor_unavailable = true,
+            }
+        }
         let realtime = SystemTime::now();
         for (index, source) in self.sources.iter_mut().enumerate() {
             loop {
@@ -228,8 +260,25 @@ impl Session {
                 };
                 ensure!(events.peek().is_some(), "D100H 연결이 끊어졌습니다");
                 for event in events {
-                    self.reports.push(index, event)?;
+                    // During the handshake, a detent can still arrive as volume.
+                    // Keep both grabs, but never dispatch two input streams.
+                    if self.vendor.is_none() {
+                        self.reports.push(index, event)?;
+                    }
                 }
+            }
+        }
+        if let Some(v) = &mut self.vendor {
+            match v.poll(now_ms) {
+                // Nothing reached the engine before the first ACK. Stop sending
+                // and let the dial return to standard reports for this session.
+                Err(_) if !v.ready() => {
+                    self.vendor = None;
+                    self.vendor_unavailable = true;
+                    self.next_probe = u64::MAX;
+                    return Ok(Vec::new());
+                }
+                result => return result,
             }
         }
         self.reports.decode_timed(&mut self.codec, now_ms, realtime)
