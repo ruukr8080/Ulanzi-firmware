@@ -2,6 +2,7 @@ package org.neuzot.dial;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.*;
 import android.hardware.input.InputManager;
 import android.os.*;
 import android.net.Network;
@@ -49,16 +50,29 @@ public final class RotationService extends AccessibilityService implements Input
         return connected==null || connected.profile==null ? null : connected.controller.snapshot();
     }
 
-    static boolean start() {
-        return connected!=null && connected.startSelected();
+    static SharedPreferences settings(Context context) {
+        return context.getSharedPreferences("control",MODE_PRIVATE);
     }
 
-    private boolean startSelected() {
+    static boolean start() {
+        return connected!=null && connected.permitted() && connected.startSelected(true);
+    }
+
+    private boolean permitted() {
+        AccessibilityServiceInfo info=getServiceInfo();
+        return info!=null && (info.getCapabilities() &
+            AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS)!=0;
+    }
+
+    private boolean startSelected(boolean manual) {
+        SharedPreferences prefs=settings(this);
         ProfileStore.Profile selected=profiles.selected();
         String dial=getSharedPreferences("registered-dial",MODE_PRIVATE).getString("descriptor",null);
         if (selected==null || dial==null) return false;
-        clearSession();
-        controller.configure(Main.mapping(Main.mappingPrefs(this,dial)),ControlPolicy.Mode.PC_ONLY,selected.policy);
+        if (manual && !prefs.edit().putBoolean("enabled",true).commit()) return false;
+        ControlPolicy.Mode mode=prefs.getBoolean("switch",false)
+            ? ControlPolicy.Mode.AUTO_SWITCH : ControlPolicy.Mode.PC_ONLY;
+        controller.configure(Main.mapping(Main.mappingPrefs(this,dial)),mode,selected.policy);
         profile=selected;
         descriptor=dial;
         reason="시작";
@@ -68,8 +82,11 @@ public final class RotationService extends AccessibilityService implements Input
         return true;
     }
 
-    static void stop() {
+    static boolean stop(Context context) {
+        boolean saved=settings(context).edit().putBoolean("enabled",false).commit();
         if (connected!=null) connected.clearSession();
+        clearRegistration();
+        return saved;
     }
 
     private void clearSession() {
@@ -79,7 +96,20 @@ public final class RotationService extends AccessibilityService implements Input
     }
 
     static void answer(Controller.Snapshot state,boolean allow) {
-        if (connected!=null) connected.controller.answer(state.id,state.token,allow);
+        if (connected!=null) connected.respond(state.id,state.token,allow);
+    }
+
+    private void respond(String id,long token,boolean allow) {
+        Controller.Snapshot state=controller.snapshot();
+        if (connected!=this || token==0 || token!=state.token || !id.equals(state.id)) return;
+        // Preserve fallback routing now, but never prompt again after a service restart.
+        if (!allow) settings(this).edit().putBoolean("enabled",false).commit();
+        controller.answer(id,token,allow);
+    }
+
+    static boolean notifications(Context context) {
+        return connected!=null ? connected.approval.available()
+            : context.getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
     }
 
     static void retry(InetSocketAddress address) {
@@ -158,16 +188,39 @@ public final class RotationService extends AccessibilityService implements Input
         }
     }
 
+    private BroadcastReceiver unlock;
+
     @Override protected void onServiceConnected() {
+        if (input!=null || unlock!=null) return;
+        unlock=new BroadcastReceiver() {
+            @Override public void onReceive(Context context,Intent intent) {connectAfterUnlock();}
+        };
+        registerReceiver(unlock,new IntentFilter(Intent.ACTION_USER_UNLOCKED));
+        connectAfterUnlock();
+    }
+
+    private void stopWaiting() {
+        if (unlock!=null) unregisterReceiver(unlock);
+        unlock=null;
+    }
+
+    private void connectAfterUnlock() {
+        boolean unlocked=getSystemService(UserManager.class).isUserUnlocked();
+        if (unlock==null || !unlocked) return;
+        stopWaiting();
+        // Credential-protected stores must only be opened after the first unlock.
         input=getSystemService(InputManager.class);
         wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"NeuzotDial:send");
         wake.setReferenceCounted(false);
         profiles=Main.profiles(this);
-        approval=new Approval(this,controller::answer);
+        approval=new Approval(this,this::respond);
         discovery=new PcDiscovery(this,this);
         discovery.watch();
         input.registerInputDeviceListener(this,null);
         connected=this;
+        SharedPreferences prefs=settings(this);
+        if (Startup.shouldResume(prefs.getBoolean("dedicated",false),prefs.getBoolean("enabled",false),
+                unlocked,permitted())) startSelected(false);
         update();
     }
 
@@ -177,6 +230,7 @@ public final class RotationService extends AccessibilityService implements Input
     }
 
     private void disconnect() {
+        stopWaiting();
         if (input!=null) input.unregisterInputDeviceListener(this);
         if (discovery!=null) {
             clearSession();

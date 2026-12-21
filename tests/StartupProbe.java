@@ -1,0 +1,13 @@
+package org.neuzot.dial;
+
+public final class StartupProbe {
+    public static void main(String[] args) {
+        for (int mask=0;mask<16;mask++) {
+            boolean d=(mask&1)!=0, e=(mask&2)!=0, u=(mask&4)!=0, p=(mask&8)!=0;
+            assert Startup.shouldResume(d,e,u,p)==(d && e && u && p);
+        }
+        assert !Startup.shouldResume(true,false,true,true); // stopped before reboot
+        assert !Startup.shouldResume(true,true,true,false); // permission revoked
+        System.out.println("StartupProbe passed");
+    }
+}

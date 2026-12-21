@@ -4,6 +4,8 @@ import android.app.*;
 import android.content.*;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
@@ -21,7 +23,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private LinearLayout page;
     private Button device, toggle;
     private TextView last, network;
-    private Button rotation, moveMute;
+    private Button rotation, moveMute, operation, control, notifications, battery;
+    private SharedPreferences settings;
     private boolean resumed;
     private TextView lockedCounts;
     private EditText host;
@@ -83,15 +86,39 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         scroll.addView(page);
         setContentView(scroll);
         label("Neuzot Dial",26);
-        label("01   외부 장치 진단",19);
-        device = button(page,"",v->pick());
-        last = label("",15);
-        last.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        rotation=button(page,"회전 진단 설정",v->new AlertDialog.Builder(this)
-            .setTitle("회전 진단 · 접근성 설정")
-            .setMessage("설치된 앱에서 Neuzot Dial 회전 진단을 켠 뒤 돌아와 장치를 다시 선택하세요. Android가 다른 키도 필터에 전달할 수 있습니다. 앱에서 선택한 장치의 키를 등록할 수 있습니다. PC 전송 중에는 잠금 상태나 다른 앱에서도 등록한 제어 키를 처리합니다. 다른 장치의 입력은 저장하거나 전송하지 않습니다.")
-            .setPositiveButton("설정 열기",(dialog,id)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+        settings=RotationService.settings(this);
+        toggle=button(page,"PC 전송 시작",v->{
+            if (canStop()) {stopSending(); refresh();}
+            else {
+                learning=-1;
+                refresh();
+                if (!RotationService.start()) network.setText("접근성 서비스를 켜고 다이얼과 PC를 등록하세요.");
+            }
+        });
+        retry=button(page,"PC 다시 탐색",v->RotationService.retry(null));
+        allow=button(page,"이번 네트워크에서 허용",null);
+        reject=button(page,"거절",null);
+        network=label("",15);
+        network.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        lockedCounts=label("",15);
+        lockedCounts.setVisibility(View.GONE);
+        label("제어 중에는 다른 앱과 잠금 화면에서도 등록한 키가 동작합니다. 모드 변경은 제어를 중지한 뒤 가능합니다.",14);
+        operation=button(page,"",v->chooseMode("dedicated","운용 모드","일반 · 직접 시작","전용 중계기 · 재부팅 후 첫 잠금 해제 시 재개"));
+        control=button(page,"",v->chooseMode("switch","제어 모드","PC 전용 · PC 사용 불가 시 입력 무시","자동 전환 · PC 사용 불가 시 원래 키를 폰에 전달"));
+        label("01   권한과 절전",19);
+        rotation=button(page,"",v->new AlertDialog.Builder(this)
+            .setTitle("접근성 · Neuzot Dial 다이얼 제어")
+            .setMessage("설치된 앱에서 다이얼 제어를 켜세요. Android가 다른 키도 전달할 수 있습니다. 선택한 장치의 등록된 키만 제어에 사용합니다.")
+            .setPositiveButton("설정 열기",(dialog,id)->openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
             .setNegativeButton("취소",null).show());
+        notifications=button(page,"",v->openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
+        battery=button(page,"",v->openSettings(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
+        label("요청 시 연결은 앱에서도 승인할 수 있습니다. 절전 중 연결이 자주 끊기면 배터리 최적화 목록에서 Neuzot Dial을 제외하세요.",14);
+        label("02   다이얼 선택과 입력 등록",19);
+        device=button(page,"",v->pick());
+        last=label("",15);
+        last.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         moveMute=button(page,"K164 음소거를 다이얼 누름으로 이동",v->{
             if (!map.misplacedMute()) return;
             stopSending();
@@ -101,15 +128,15 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             prefs.edit().remove("s0").putString("s2",map.signals[2]).apply();
             refresh();
         });
-        label("02   입력 등록과 PC 동작",19);
         label("왼쪽을 누른 뒤 한 번 조작하세요. 다시 누르면 취소, 길게 누르면 삭제합니다. 오른쪽에서 동작을 고르세요.",14);
         for (int i=0;i<10;i++) {
             final int n=i;
             LinearLayout row = new LinearLayout(this);
             page.addView(row,-1,-2);
             slots[i]=button(row,"",v->{
+                boolean cancel=learning==n;
                 stopSending();
-                learning=learning==n ? -1 : n;
+                learning=cancel ? -1 : n;
                 refresh();
             });
             slots[i].setOnLongClickListener(v->{
@@ -174,23 +201,28 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
                     } catch (Exception e) {network.setText("내부 IPv4 주소와 연결 키를 확인하세요.");}
                 }).setOnDismissListener(d->secret.getText().clear()).setNegativeButton("취소",null).show();
         });
-        label("전송 중에는 다른 앱과 잠금 화면에서도 등록한 키로 PC를 조작할 수 있습니다. 종료하려면 전송 중지를 누르세요.",14);
-        toggle=button(page,"PC 전송 시작",v->{
-            if (RotationService.current()!=null || checking!=null) stopSending();
-            else {
-                learning=-1;
-                refresh();
-                if (!RotationService.start()) network.setText("접근성 서비스를 켜고 다이얼과 PC를 등록하세요.");
-            }
-        });
-        retry=button(page,"PC 다시 탐색",v->RotationService.retry(null));
-        allow=button(page,"이번 네트워크에서 허용",null);
-        reject=button(page,"거절",null);
-        network=label("",15);
-        network.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        lockedCounts=label("",15);
-        lockedCounts.setVisibility(View.GONE);
         resolveDial();
+    }
+
+    private boolean canStop() {
+        return RotationService.current()!=null || checking!=null ||
+            (settings.getBoolean("dedicated",false) && settings.getBoolean("enabled",false));
+    }
+
+    private void chooseMode(String key,String title,String normal,String alternate) {
+        new AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(new String[]{normal,alternate},settings.getBoolean(key,false)?1:0,(d,i)->{
+                d.dismiss();
+                if (canStop()) return;
+                if (!settings.edit().putBoolean(key,i==1).putBoolean("enabled",false).commit())
+                    Toast.makeText(this,"설정을 저장하지 못했습니다.",Toast.LENGTH_LONG).show();
+                refresh();
+            }).setNegativeButton("취소",null).show();
+    }
+
+    private void openSettings(Intent intent) {
+        try {startActivity(intent);}
+        catch (ActivityNotFoundException e) {startActivity(new Intent(Settings.ACTION_SETTINGS));}
     }
 
     private void openScanner() {
@@ -303,8 +335,13 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     void showControl(Controller.Snapshot state,boolean notifications) {
         boolean active=state!=null && state.enabled;
         boolean pending=active && state.token!=0;
-        toggle.setEnabled(checking!=null || active || registration().contains("descriptor"));
-        toggle.setText(checking!=null ? "인증 취소" : active ? "전송 중지" : "PC 전송 시작");
+        boolean stopping=canStop();
+        operation.setEnabled(!stopping);
+        control.setEnabled(!stopping);
+        operation.setText(settings.getBoolean("dedicated",false) ? "운용 모드 · 전용 중계기" : "운용 모드 · 일반");
+        control.setText(settings.getBoolean("switch",false) ? "제어 모드 · 자동 전환" : "제어 모드 · PC 전용");
+        toggle.setEnabled(stopping || registration().contains("descriptor"));
+        toggle.setText(checking!=null ? "인증 취소" : active ? "즉시 중지" : stopping ? "자동 재개 중지" : "PC 전송 시작");
         updateHost.setEnabled(active && state.canProbe);
         retry.setEnabled(active && state.canProbe);
         allow.setVisibility(pending ? View.VISIBLE : View.GONE);
@@ -314,7 +351,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             reject.setOnClickListener(v->RotationService.answer(state,false));
         }
         if (!active) {
-            if (lockedCounts.getVisibility()==View.VISIBLE) network.setText("제어 중지");
+            if (checking==null && stopping) network.setText("제어 불가 · 자동 재개 대기 중");
+            else if (lockedCounts.getVisibility()==View.VISIBLE) network.setText("제어 중지");
             lockedCounts.setVisibility(View.GONE);
             return;
         }
@@ -434,12 +472,14 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     private void stopSending() {
         if (checking!=null) checking.cancel();
         checking=null;
-        RotationService.stop();
+        learning=-1;
+        if (!RotationService.stop(this))
+            Toast.makeText(this,"중지 상태 저장 실패 · 접근성 설정에서 다이얼 제어를 꺼 주세요.",Toast.LENGTH_LONG).show();
         lockedCounts.setVisibility(View.GONE);
         worker.getQueue().clear();
         host.setEnabled(true);
         toggle.setText("PC 전송 시작");
-        network.setText("진단만 사용 중");
+        network.setText("제어 중지");
     }
 
     private boolean accepts(InputEvent e) {
@@ -455,8 +495,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     }
 
     void rotationStatus(boolean connected, boolean active) {
-        rotation.setText(!connected ? "회전 진단 켜기 · 접근성 설정" :
-            active ? "회전 진단 · 필터 요청 중" : "회전 진단 연결됨 · 장치 선택 대기");
+        rotation.setText(!connected ? "접근성 미연결 · 다이얼 제어 켜기" :
+            active ? "접근성 연결됨 · 필터 요청 중" : "접근성 연결됨 · 필터 꺼짐");
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -532,6 +572,9 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        notifications.setText("승인 알림 설정 · "+(RotationService.notifications(this)?"켜짐":"꺼짐"));
+        battery.setText("배터리 최적화 설정 · "+(getSystemService(PowerManager.class)
+            .isIgnoringBatteryOptimizations(getPackageName())?"제외됨":"적용 중"));
         showProfile();
         manager.registerInputDeviceListener(this,null);
         resolveDial();

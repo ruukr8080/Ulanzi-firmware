@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sp.run([java / "javac", "-cp", ".tools/zxing.jar", "-d", folder, "android/DialRegistry.java", "android/Mapping.java", "android/LockedKeys.java", "android/TransferStatus.java",
             "android/Wire.java", "android/Pairing.java", "pc/ShowQR.java",
             "android/ControlPolicy.java", "tests/PolicyProbe.java",
+            "android/Startup.java", "tests/StartupProbe.java",
             "android/ProfileStore.java", "tests/ProfileProbe.java",
             "android/KeyRouter.java", "tests/RouterProbe.java",
             "android/Controller.java", "android/Sender.java", "tests/ControllerProbe.java",
@@ -42,6 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
             "tests/DialProbe.java", "tests/QRProbe.java", "tests/Probe.java"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.DialProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.PolicyProbe"], check=True)
+    sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.StartupProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.ProfileProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.RouterProbe"], check=True)
     sp.run([java / "java", "-ea", "-cp", folder, "org.neuzot.dial.ControllerProbe"], check=True)

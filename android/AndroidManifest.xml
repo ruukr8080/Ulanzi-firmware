@@ -9,7 +9,7 @@
     <application android:label="Neuzot Dial" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <receiver android:name=".Approval" android:exported="false"/>
-        <service android:name=".RotationService" android:label="Neuzot Dial 회전 진단"
+        <service android:name=".RotationService" android:label="Neuzot Dial 다이얼 제어"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService"/>
