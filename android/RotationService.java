@@ -55,8 +55,10 @@ public final class RotationService extends AccessibilityService implements Input
         return context.getSharedPreferences("control",MODE_PRIVATE);
     }
 
-    static boolean start() {
-        return connected!=null && connected.permitted() && connected.startSelected(true);
+    private static final String MISSING_SETUP="접근성 서비스를 켜고 다이얼과 PC를 등록하세요.";
+
+    static String start() {
+        return connected!=null && connected.permitted() ? connected.startSelected(true) : MISSING_SETUP;
     }
 
     private boolean permitted() {
@@ -65,12 +67,16 @@ public final class RotationService extends AccessibilityService implements Input
             AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS)!=0;
     }
 
-    private boolean startSelected(boolean manual) {
+    private String startSelected(boolean manual) {
         SharedPreferences prefs=settings(this);
         ProfileStore.Profile selected=profiles.selected();
         String dial=getSharedPreferences("registered-dial",MODE_PRIVATE).getString("descriptor",null);
-        if (selected==null || dial==null) return false;
-        if (manual && !prefs.edit().putBoolean("enabled",true).commit()) return false;
+        if (selected==null || dial==null) return MISSING_SETUP;
+        if (manual) {
+            String error=Startup.enable(prefs.getBoolean("enabled",false),
+                value->prefs.edit().putBoolean("enabled",value).commit());
+            if (error!=null) return error;
+        }
         ControlPolicy.Mode mode=prefs.getBoolean("switch",false)
             ? ControlPolicy.Mode.AUTO_SWITCH : ControlPolicy.Mode.PC_ONLY;
         controller.configure(Main.mapping(Main.mappingPrefs(this,dial)),mode,selected.policy);
@@ -80,7 +86,7 @@ public final class RotationService extends AccessibilityService implements Input
         resolveDial();
         controller.start(profile.id);
         update();
-        return true;
+        return null;
     }
 
     private static void disableResume(Context context) {

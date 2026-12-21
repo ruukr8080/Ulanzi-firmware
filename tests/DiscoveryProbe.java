@@ -85,6 +85,18 @@ public final class DiscoveryProbe {
         resolutions.stop();
         callbacks.get(3).accept(old);
         assert callbacks.size()==4 && completed.size()==2 && probes[0]==3;
+        CandidateSet replacements=new CandidateSet(epoch);
+        int[] requests={0};
+        CandidateSet.Resolutions<String> names=new CandidateSet.Resolutions<>(
+            (name,callback)->{
+                int n=++requests[0];
+                callback.accept(n==1 ? null : n==2 ? "old" : "pc");
+            },
+            result->replacements.probe(result.equals("old") ? old : pc,fake),
+            ()->{});
+        for (int i=0;i<16;i++) assert names.add("same-name");
+        assert !names.add("same-name") && requests[0]==16;
+        assert pc.equals(replacements.unique(epoch)) && probes[0]==5;
         System.out.println("DiscoveryProbe passed");
     }
 }

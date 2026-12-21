@@ -36,7 +36,10 @@ final class KeyRouter {
     private final Runnable prompt;
     private int resolved;
     private boolean passed;
-    private long epoch;
+    private long epoch,mappedDowns;
+
+    long mappedDowns() { return mappedDowns; }
+    void resetCount() { mappedDowns=0; }
 
     KeyRouter(Mapping map,ControlPolicy policy,Runnable prompt) {
         keys=new LockedKeys(map);
@@ -72,7 +75,10 @@ final class KeyRouter {
             return -1;
         }
         if (keys.consumed(code,scan)) return -1;
-        int result=decide(keys.action(LockedKeys.signal(code,scan,mods)));
+        int action=keys.action(LockedKeys.signal(code,scan,mods));
+        if (action==0) return 0;
+        mappedDowns++;
+        int result=decide(action);
         if (result!=0) keys.hold(code,scan,result);
         return result;
     }

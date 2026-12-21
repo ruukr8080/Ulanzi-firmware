@@ -65,11 +65,12 @@ final class Controller implements Sender.Listener {
 
     static final class Snapshot {
         final boolean enabled,canProbe;
-        final long token,lastAuth;
+        final long token,lastAuth,mappedDowns;
         final String id,device,approval,discovery,path,result;
         Snapshot(Controller c) {
             id=c.id;
             enabled=id!=null;
+            mappedDowns=enabled ? c.router.mappedDowns() : 0;
             token=c.policy.pendingToken();
             canProbe=c.policy.canProbe();
             device=c.device;
@@ -95,6 +96,7 @@ final class Controller implements Sender.Listener {
     void start(String profileId) {
         if (id!=null) stop();
         id=profileId;
+        router.resetCount();
         policy.configure(id,mode,rule);
         policy.enable(true);
         rejected=false;

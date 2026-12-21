@@ -17,6 +17,7 @@ final class CandidateSet {
         private final Runnable drained;
         private Consumer<T> active;
         private boolean stopped;
+        private int requests;
 
         Resolutions(BiConsumer<T,Consumer<T>> resolve,Consumer<T> found,Runnable drained) {
             this.resolve=resolve;
@@ -24,10 +25,12 @@ final class CandidateSet {
             this.drained=drained;
         }
 
-        void add(T service) {
-            if (stopped) return;
+        boolean add(T service) {
+            if (stopped || requests>=16) return false;
+            requests++;
             queue.add(service);
             if (active==null) next();
+            return true;
         }
 
         private void next() {

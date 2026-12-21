@@ -92,7 +92,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             else {
                 learning=-1;
                 refresh();
-                if (!RotationService.start()) network.setText("접근성 서비스를 켜고 다이얼과 PC를 등록하세요.");
+                String error=RotationService.start();
+                if (error!=null) network.setText(error);
             }
         });
         retry=button(page,"PC 다시 탐색",v->RotationService.retry(null));
@@ -362,7 +363,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         String auth=state.lastAuth<0 ? "인증 기록 없음" : "최근 인증 "+
             android.text.format.DateFormat.getTimeFormat(this).format(new Date(System.currentTimeMillis()
                 -(android.os.SystemClock.elapsedRealtime()-state.lastAuth)));
-        lockedCounts.setText(state.device+" · "+state.path+" · "+auth+"\n"+state.result);
+        lockedCounts.setText(state.device+" · "+state.path+" · "+auth+"\n필터 감지 "+state.mappedDowns+"건 · "+state.result);
     }
 
     private SharedPreferences registration() {

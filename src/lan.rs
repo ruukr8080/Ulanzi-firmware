@@ -127,13 +127,7 @@ pub fn run(interface: &str, key: Key, live: bool) -> ! {
             &mut active,
             addr,
             |a| bind(interface, a, key, live),
-            |a| {
-                let ad = discovery::publish(interface, a.addr)?;
-                if ad.index != a.index {
-                    return Err(io::ErrorKind::AddrNotAvailable.into());
-                }
-                Ok(ad)
-            },
+            |a| discovery::publish(interface, a),
         ) {
             let stage = if active.is_none() {
                 "bind"

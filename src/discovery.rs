@@ -1,8 +1,8 @@
+use super::lan::Endpoint;
 use mdns_sd::{IfKind, IfPredicate, ServiceDaemon, ServiceInfo};
-use std::{io, net::SocketAddrV4, time::Duration};
+use std::{io, time::Duration};
 
 pub struct Advertisement {
-    pub index: std::num::NonZeroU32,
     daemon: ServiceDaemon,
     fullname: String,
 }
@@ -19,12 +19,25 @@ impl Drop for Advertisement {
     }
 }
 
-pub fn publish(interface: &str, addr: SocketAddrV4) -> io::Result<Advertisement> {
+pub fn publish(interface: &str, bound: Endpoint) -> io::Result<Advertisement> {
+    publish_if_current(bound, super::lan::current(interface), || {
+        register(interface, bound)
+    })
+}
+
+fn publish_if_current<T>(
+    bound: Endpoint,
+    current: Option<Endpoint>,
+    register: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    if current != Some(bound) {
+        return Err(io::ErrorKind::AddrNotAvailable.into());
+    }
+    register()
+}
+
+fn register(interface: &str, Endpoint { addr, index }: Endpoint) -> io::Result<Advertisement> {
     let ip = *addr.ip();
-    let index = super::lan::current(interface)
-        .filter(|endpoint| *endpoint.addr.ip() == ip)
-        .ok_or(io::ErrorKind::AddrNotAvailable)?
-        .index;
     let name = format!("neuzot-dial-{}", hex::encode(&super::random()[..8]));
     let mut info = ServiceInfo::new(
         "_neuzot-dial._tcp.local.",
@@ -41,7 +54,6 @@ pub fn publish(interface: &str, addr: SocketAddrV4) -> io::Result<Advertisement>
     }));
     info.set_interfaces(vec![selected.clone()]);
     let ad = Advertisement {
-        index,
         daemon: ServiceDaemon::new().map_err(io::Error::other)?,
         fullname: info.get_fullname().to_owned(),
     };
@@ -53,4 +65,20 @@ pub fn publish(interface: &str, addr: SocketAddrV4) -> io::Result<Advertisement>
         .map_err(io::Error::other)?;
     ad.daemon.register(info).map_err(io::Error::other)?;
     Ok(ad)
+}
+
+#[test]
+fn replaced_interface_never_registers_on_same_address() {
+    let bound = Endpoint {
+        addr: "192.168.1.42:39170".parse().unwrap(),
+        index: 1.try_into().unwrap(),
+    };
+    let replacement = Endpoint {
+        index: 2.try_into().unwrap(),
+        ..bound
+    };
+    let result = publish_if_current(bound, Some(replacement), || -> io::Result<()> {
+        panic!("registered on a replacement interface")
+    });
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AddrNotAvailable);
 }

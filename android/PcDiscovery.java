@@ -120,7 +120,6 @@ final class PcDiscovery {
         final CandidateSet candidates;
         final CandidateSet.Resolutions<NsdServiceInfo> resolutions=
             new CandidateSet.Resolutions<>(this::resolve,this::resolved,()->{resolving=null; complete();});
-        final Set<String> names=new HashSet<>();
         final Runnable deadline=()->fail("탐색 시간 초과");
         final Runnable endSearch=this::endSearch;
         NsdManager.ResolveListener resolving;
@@ -194,9 +193,9 @@ final class PcDiscovery {
 
         public void onServiceFound(NsdServiceInfo info) {
             main.post(()->{
-                if (round!=this || finished || !matches(info) || !names.add(info.getServiceName())) return;
-                if (names.size()>16) {fail("탐색 후보가 너무 많습니다"); return;}
-                resolutions.add(info);
+                if (round!=this || finished || !matches(info)) return;
+                // A replacement can reuse a name. CandidateSet deduplicates addresses.
+                if (!resolutions.add(info)) fail("탐색 후보가 너무 많습니다");
             });
         }
 

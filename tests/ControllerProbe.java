@@ -32,6 +32,7 @@ public class ControllerProbe implements Controller.Host, Sender.Transport {
         Mapping map=new Mapping();
         map.signals[0]="A";
         map.actions[0]=6;
+        map.signals[1]=LockedKeys.signal(25,1,0);
         controller.configure(map,ControlPolicy.Mode.AUTO_SWITCH,policy);
         controller.visit(1);
         controller.start("one");
@@ -41,7 +42,34 @@ public class ControllerProbe implements Controller.Host, Sender.Transport {
     void flush() {
         while (!io.isEmpty()) {io.remove().run(); main.remove().run();}
     }
+    void checkCount() {
+        begin(ControlPolicy.Policy.ASK);
+        Controller c=controller;
+        assert !c.key(2,25,1,0,true,false);
+        assert !c.key(1,26,1,0,true,false);
+        assert c.snapshot().mappedDowns==0;
+        for (int i=0;i<10;i++) {
+            assert c.key(1,25,1,0,true,false);
+            assert c.key(1,25,1,0,true,false); // already held
+            assert c.key(1,25,1,0,true,true);
+            assert c.key(1,25,1,0,false,false);
+        }
+        input();
+        assert prompts==1 && c.snapshot().mappedDowns==10;
+        c.answer("one",c.snapshot().token,false);
+        assert !c.key(1,25,1,0,true,false);
+        assert !c.key(1,25,1,0,false,false);
+        assert c.snapshot().mappedDowns==11;
+        begin(ControlPolicy.Policy.AUTO);
+        assert c.snapshot().mappedDowns==0;
+        c.onResolved(epoch,target);
+        assert c.key(1,25,1,0,true,false);
+        assert c.key(1,25,1,0,true,true);
+        assert c.key(1,25,1,0,false,false);
+        assert c.snapshot().mappedDowns==1 && !io.isEmpty();
+    }
     public static void main(String[] args) {
+        new ControllerProbe().checkCount();
         ControllerProbe t=new ControllerProbe();
         t.begin(ControlPolicy.Policy.ASK);
         Controller c=t.controller;
