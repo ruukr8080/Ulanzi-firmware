@@ -163,7 +163,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         delivered=label("",15);
         lockedCounts=label("",15);
         lockedCounts.setVisibility(View.GONE);
-        select(null);
+        resolveDial();
     }
 
     private void openScanner() {
@@ -254,20 +254,68 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         }
     }
 
+    private SharedPreferences registration() {
+        return getSharedPreferences("registered-dial",MODE_PRIVATE);
+    }
+
+    static int resolveId(InputManager manager, String descriptor) {
+        ArrayList<DialRegistry.Device> devices=new ArrayList<>();
+        for (int id:manager.getInputDeviceIds()) {
+            InputDevice d=manager.getInputDevice(id);
+            if (d!=null) devices.add(new DialRegistry.Device(id,d.getDescriptor(),d.isExternal(),d.isVirtual()));
+        }
+        return DialRegistry.resolve(descriptor,devices.toArray(new DialRegistry.Device[0]));
+    }
+
+    private static boolean matches(InputDevice d, String descriptor) {
+        return d!=null && DialRegistry.eligible(d.getId(),d.isExternal(),d.isVirtual())
+            && descriptor!=null && descriptor.equals(d.getDescriptor());
+    }
+
+    private void resolveDial() {
+        String descriptor=registration().getString("descriptor",null);
+        int id=resolveId(manager,descriptor);
+        InputDevice current=id>0 ? manager.getInputDevice(id) : null;
+        if (!matches(current,descriptor)) current=null;
+        if (current!=null && matches(selected,descriptor) && selected.getId()==id) {
+            selected=current;
+            device.setText(current.getName()+"  #"+id+" · 변경");
+            return;
+        }
+        if (map==null || selected!=null || current!=null) select(current);
+        if (current==null) last.setText(descriptor==null ? "D100H를 선택하세요."
+            : id<0 ? "같은 장치가 여러 개입니다. 하나만 연결하고 다시 선택하세요." : "등록한 다이얼 연결 대기 중");
+    }
+
     private void pick() {
-        select(null);
         ArrayList<InputDevice> items = new ArrayList<>();
         ArrayList<String> names = new ArrayList<>();
         for (int id:manager.getInputDeviceIds()) {
             InputDevice d=manager.getInputDevice(id);
-            if (d!=null && d.isExternal() && !d.isVirtual() && id>0) {
+            if (d!=null && DialRegistry.eligible(id,d.isExternal(),d.isVirtual()) && d.getDescriptor()!=null && !d.getDescriptor().trim().isEmpty()) {
                 items.add(d);
                 names.add(d.getName()+"  #"+id);
             }
         }
-        if (items.isEmpty()) {last.setText("외부 장치가 없습니다. Bluetooth 연결 후 다시 누르세요.");return;}
-        new AlertDialog.Builder(this).setTitle("진단할 장치 선택")
-            .setItems(names.toArray(new String[0]),(dialog,i)->select(items.get(i))).show();
+        AlertDialog.Builder picker=new AlertDialog.Builder(this).setTitle("진단할 장치 선택");
+        if (items.isEmpty()) picker.setMessage("외부 장치가 없습니다. Bluetooth 연결 후 다시 누르세요.");
+        else picker.setItems(names.toArray(new String[0]),(dialog,i)->{
+            InputDevice choice=items.get(i);
+            String descriptor=choice.getDescriptor();
+            int id=resolveId(manager,descriptor);
+            if (id!=choice.getId()) {
+                last.setText(id<0 ? "같은 장치가 여러 개입니다. 하나만 연결하고 다시 선택하세요."
+                    : "장치가 변경되었습니다. 다시 선택하세요.");
+                return;
+            }
+            registration().edit().putString("descriptor",descriptor).apply();
+            resolveDial();
+        });
+        if (registration().contains("descriptor")) picker.setNeutralButton("등록 해제",(dialog,i)->{
+            registration().edit().remove("descriptor").apply();
+            resolveDial();
+        });
+        picker.setNegativeButton("취소",null).show();
     }
 
     private void select(InputDevice d) {
@@ -322,7 +370,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         if (selected==null || selected.getId()!=e.getDeviceId()) return false;
         InputDevice d=e.getDevice();
         return d!=null && Mapping.accepts(selected.getId(),d.getId(),d.isExternal(),d.isVirtual(),
-            selected.getDescriptor().equals(d.getDescriptor()));
+            selected.getDescriptor().equals(d.getDescriptor()))
+            && resolveId(manager,selected.getDescriptor())==selected.getId();
     }
 
     boolean rotationReady() {
@@ -443,14 +492,19 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         super.onResume();
         resumed=true;
         manager.registerInputDeviceListener(this,null);
+        resolveDial();
         LockedSession session=RotationService.current();
+        if (session!=null && (selected==null || selected.getId()!=session.device.getId()
+                || !matches(selected,session.device.getDescriptor()))) {
+            RotationService.stop(session.client);
+            session=null;
+        }
         if (session!=null && wire!=session.client) {
-            select(session.device);
             lockedMode.setChecked(true);
             host.setText(session.client.address.getAddress().getHostAddress());
             activate(session.client);
         } else if (session==null && wire!=null) {
-            select(null);
+            stopSending();
             network.setText("장치 또는 접근성 연결이 끊겨 전송을 중지했습니다.");
         }
         RotationService.attach(this);
@@ -474,7 +528,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         worker.shutdownNow();
         super.onDestroy();
     }
-    public void onInputDeviceRemoved(int id) {if (selected!=null && selected.getId()==id) select(null);}
-    public void onInputDeviceChanged(int id) {onInputDeviceRemoved(id);}
-    public void onInputDeviceAdded(int id) {}
+    public void onInputDeviceRemoved(int id) {resolveDial();}
+    public void onInputDeviceChanged(int id) {resolveDial();}
+    public void onInputDeviceAdded(int id) {resolveDial();}
 }

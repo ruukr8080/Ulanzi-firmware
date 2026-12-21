@@ -5,7 +5,7 @@ final class Mapping {
     final int[] actions = {1,2,3,0,0,0,0,0,0,0};
 
     static boolean accepts(int selected, int id, boolean external, boolean virtual, boolean sameDescriptor) {
-        return selected > 0 && selected == id && external && !virtual && sameDescriptor;
+        return selected == id && DialRegistry.eligible(id,external,virtual) && sameDescriptor;
     }
 
     static boolean volumeKey(int code) {
