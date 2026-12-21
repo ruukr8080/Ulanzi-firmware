@@ -210,7 +210,7 @@ fn heading(ui: &mut Ui, r: Rect, e: &mut Editor) {
             ui,
             line,
             if done {
-                "✓  양방향 스크롤 지정됨"
+                "양방향 스크롤 지정됨"
             } else {
                 "양방향 스크롤로 지정"
             },

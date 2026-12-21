@@ -50,6 +50,10 @@ impl Workbench {
     #[cfg(feature = "gui-check")]
     fn preview(mut self, ctx: &Context) -> Self {
         match std::env::var("DIAL_VIEW").as_deref() {
+            Ok(key @ ("cw" | "ccw" | "tap-cw" | "tap-ccw")) => {
+                self.editor.select(self.editor.draft.active, key);
+                self.group = if key.starts_with("tap-") { 4 } else { 2 };
+            }
             Ok("matrix") => self.editor.selected.matrix = true,
             Ok("layers") => {
                 self.editor.select(self.editor.draft.active, "b1");

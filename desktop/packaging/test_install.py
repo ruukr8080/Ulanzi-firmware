@@ -1,4 +1,5 @@
 """Exercise the extracted Linux release under a temporary home and stub systemd."""
+import json
 import os
 from pathlib import Path
 import subprocess as sp
@@ -7,6 +8,28 @@ import tempfile
 
 PACKAGE = Path(sys.argv[1]).resolve()
 APP = "neuzot-dial-desktop"
+
+
+def verify_vendor_rule(profile, env):
+    def generate(device):
+        original = json.dumps({"device": device, "layers": [{"name": "기본"}]}).encode()
+        profile.write_bytes(original)
+        result = sp.run([sys.executable, PACKAGE / "vendor_rule.py"], cwd=profile.parent,
+                        env=env, text=True, capture_output=True)
+        assert profile.read_bytes() == original
+        return result
+
+    result = generate("02:00:00:ab:cd:ef")
+    assert result.returncode == 0, result
+    rule, = result.stdout.splitlines()
+    assert 'SUBSYSTEM=="hidraw"' in rule and 'TAG+="uaccess"' in rule
+    assert r'\nHID_NAME=Ulanzi Dial\n' in rule
+    assert r'\nHID_UNIQ=02:00:00:AB:CD:EF\n' in rule
+    assert rule.count("HID_UNIQ=") == 1
+    for invalid in (None, "02:00:00:ab:cd", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff",
+                    "02:00:00:ab:cd:**", '02:00:00:ab:cd:ef"\nTAG+="uaccess"'):
+        result = generate(invalid)
+        assert result.returncode != 0 and not result.stdout, result
 
 
 def verify(root):
@@ -36,6 +59,9 @@ fi
 
     install()
     assert binary.read_bytes() == (PACKAGE / APP).read_bytes()
+    app, version = sp.check_output([binary, "--version"], env=env, text=True).split()
+    assert app == APP
+    assert f"{APP}-{version}-linux-x86_64.tar.gz" in (PACKAGE / "README.md").read_text()
     assert f'Exec="{binary}"' in launcher.read_text()
     assert (data / "icons/hicolor/scalable/apps" / (APP + ".svg")).is_file()
     assert (data / "doc" / APP / "THIRD-PARTY-NOTICES.txt").stat().st_size
@@ -54,6 +80,7 @@ fi
     binary.write_bytes(b"previous build")
     profile = config / "neuzot-dial/desktop.json"
     profile.parent.mkdir(parents=True)
+    verify_vendor_rule(profile, env)
     profile.write_text("invalid profile")
     install(False)
     assert profile.read_text() == "invalid profile" and not calls.exists()
@@ -84,4 +111,4 @@ fi
 
 with tempfile.TemporaryDirectory() as folder:
     verify(Path(folder))
-print("First install, upgrade, rollback, reinstallation and file protection passed")
+print("Package version, vendor rule, install, upgrade, rollback and file protection passed")
