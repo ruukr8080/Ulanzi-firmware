@@ -13,9 +13,9 @@ final class ProfileProbe implements ProfileStore.Storage, ProfileStore.Keys {
     boolean fail;
     public Map<String,String> read() {return new HashMap<>(values);}
     public void write(Map<String,String> data) {
-        if (fail) throw new IllegalStateException();
         values.clear();
         values.putAll(data);
+        if (fail) throw new IllegalStateException();
     }
     public void put(String id,byte[] key) {keys.put(id,key.clone());}
     public void delete(String id) {keys.remove(id);}
@@ -30,11 +30,13 @@ final class ProfileProbe implements ProfileStore.Storage, ProfileStore.Keys {
     }
 
     boolean failedPairingKeepsOldKey() {
+        Map<String,String> before=read();
         byte[] old=keys.get("pc-b");
         fail=true;
         try {store().register("같은 이름","192.168.0.2",AUTO,new byte[32]);return false;}
         catch (IllegalStateException expected) {
-            return keys.size()==1 && keys.get("pc-b")==old && store().selected().id.equals("pc-b");
+            return keys.size()==1 && keys.get("pc-b")==old && store().selected().id.equals("pc-b")
+                && store().all().size()==2 && before.equals(read());
         } finally {fail=false;}
     }
 
@@ -48,6 +50,15 @@ final class ProfileProbe implements ProfileStore.Storage, ProfileStore.Keys {
         assert restored.selected().id.equals("pc-b");
         assert restored.selected().policy==ASK;
         assert failedPairingKeepsOldKey();
+        fail=true;
+        Map<String,String> before=read();
+        try {s.select("pc-a");throw new AssertionError();}
+        catch (IllegalStateException expected) {assert before.equals(read());}
+        try {s.save("pc-b","changed","192.168.0.3",AUTO);throw new AssertionError();}
+        catch (IllegalStateException expected) {assert before.equals(read());}
+        try {s.remove("pc-b");throw new AssertionError();}
+        catch (IllegalStateException expected) {assert before.equals(read()) && keys.containsKey("pc-b");}
+        fail=false;
         assert removedProfileCannotResume();
         String secret=UUID.randomUUID().toString().replace("-","");
         s.register("a:b","192.168.0.3",AUTO,secret.getBytes());

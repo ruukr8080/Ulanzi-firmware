@@ -52,15 +52,32 @@ final class ProfileStore {
         return profiles;
     }
 
+    // SharedPreferences publishes in memory before commit reports a disk failure.
+    private void write(Map<String,String> before,Map<String,String> data) {
+        try {storage.write(data);}
+        catch (RuntimeException error) {
+            restore(before,error);
+            throw error;
+        }
+    }
+
+    private void restore(Map<String,String> before,RuntimeException error) {
+        try {storage.write(before);}
+        catch (RuntimeException rollback) {
+            if (rollback!=error) error.addSuppressed(rollback);
+        }
+    }
+
     // Only after successful authentication and explicit consent. Never reuse an alias.
     void register(String name,String host,Policy policy,byte[] key) {
         String id=UUID.randomUUID().toString();
-        Map<String,String> data=storage.read();
+        Map<String,String> before=storage.read();
+        Map<String,String> data=new HashMap<>(before);
         data.put(PREFIX+id,policy+":"+host+":"+name);
         data.put(SELECTED,id);
         try {
             keys.put(id,key);
-            storage.write(data);
+            write(before,data);
         } catch (RuntimeException error) {
             keys.delete(id);
             throw error;
@@ -68,23 +85,30 @@ final class ProfileStore {
     }
 
     void save(String id,String name,String host,Policy policy) {
-        Map<String,String> data=storage.read();
+        Map<String,String> before=storage.read();
+        Map<String,String> data=new HashMap<>(before);
         data.put(PREFIX+id,policy+":"+host+":"+name);
-        storage.write(data);
+        write(before,data);
     }
 
     void select(String id) {
-        Map<String,String> data=storage.read();
+        Map<String,String> before=storage.read();
+        Map<String,String> data=new HashMap<>(before);
         if (!data.containsKey(PREFIX+id)) throw new IllegalArgumentException();
         data.put(SELECTED,id);
-        storage.write(data);
+        write(before,data);
     }
 
     void remove(String id) {
-        Map<String,String> data=storage.read();
-        keys.delete(id);
+        Map<String,String> before=storage.read();
+        Map<String,String> data=new HashMap<>(before);
         data.remove(PREFIX+id);
         if (id.equals(data.get(SELECTED))) data.remove(SELECTED);
-        storage.write(data);
+        write(before,data);
+        try {keys.delete(id);}
+        catch (RuntimeException error) {
+            restore(before,error);
+            throw error;
+        }
     }
 }
