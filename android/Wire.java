@@ -10,10 +10,17 @@ import javax.crypto.spec.SecretKeySpec;
 final class Wire {
     final InetSocketAddress address;
     private final SecretKey key;
+    interface Binder {void bind(Socket socket) throws IOException;}
+    private final Binder binder;
     private Socket active;
     private boolean cancelled;
 
     Wire(InetSocketAddress address,SecretKey key) {
+        this(address,key,null);
+    }
+
+    Wire(InetSocketAddress address,SecretKey key,Binder binder) {
+        this.binder=binder;
         if (address.isUnresolved() || (!address.getAddress().isSiteLocalAddress()
             && !address.getAddress().isLoopbackAddress())) throw new IllegalArgumentException();
         this.address=address;
@@ -42,6 +49,7 @@ final class Wire {
         InetAddress ip = InetAddress.getByName(host);
         if (!ip.isSiteLocalAddress() && !ip.isLoopbackAddress()) throw new IllegalArgumentException();
         address = new InetSocketAddress(ip, port);
+        binder=null;
         key=new SecretKeySpec(parseKey(secret),"HmacSHA256");
     }
 
@@ -74,6 +82,7 @@ final class Wire {
     }
 
     private int exchange(Socket socket,int action) throws IOException, GeneralSecurityException {
+        if (binder!=null) binder.bind(socket);
         socket.connect(address, 1000);
         socket.setSoTimeout(1500);
         DataInputStream in = new DataInputStream(socket.getInputStream());
